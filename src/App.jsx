@@ -482,11 +482,12 @@ export default function CalendarTodoApp() {
   // --- 삭제 되돌리기(Undo) ---
   const [undoInfo, setUndoInfo] = useState(null); // { type: 'event'|'todo', item }
   const [notice, setNotice] = useState(null); // 짧은 안내 토스트
+  const [confirmDelete, setConfirmDelete] = useState(null); // 다른 팀원 일정 삭제 확인
   const noticeTimer = useRef(null);
   function showNotice(text) {
     setNotice(text);
     if (noticeTimer.current) clearTimeout(noticeTimer.current);
-    noticeTimer.current = setTimeout(() => setNotice(null), 2800);
+    noticeTimer.current = setTimeout(() => setNotice(null), 4000);
   }
   const undoTimerRef = useRef(null);
   function showUndo(type, item) {
@@ -622,6 +623,7 @@ export default function CalendarTodoApp() {
   async function changeOthersEvent(ownerUid, ownerName, payload, remove) {
     const ref = doc(db, "calendarData", ownerUid);
     const sharedRef = doc(db, "sharedEvents", `${ownerUid}_${payload.id}`);
+    showNotice(remove ? "삭제하는 중…" : "저장하는 중…");
     try {
       const snap = await getDoc(ref);
       const list = snap.exists() && Array.isArray(snap.data().events) ? snap.data().events : [];
@@ -642,7 +644,10 @@ export default function CalendarTodoApp() {
       else await setDoc(sharedRef, { ...updated, ownerUid, ownerName: ownerName || "" });
       showNotice(`${ownerName || "팀원"}님의 일정을 ${remove ? "삭제" : "수정"}했어요.`);
     } catch (err) {
-      showNotice("권한이 없어 저장하지 못했어요. Firestore 보안 규칙에 마스터 권한이 적용됐는지 확인해 주세요.");
+      console.error("관리자 일정 변경 실패", err);
+      showNotice(err && err.code === "permission-denied"
+        ? "권한이 없어 저장하지 못했어요. Firestore 보안 규칙에 마스터 권한이 적용됐는지 확인해 주세요."
+        : `저장하지 못했어요. (${(err && (err.code || err.message)) || "알 수 없는 오류"})`);
     }
   }
   function submitEvent(e) {
@@ -667,10 +672,8 @@ export default function CalendarTodoApp() {
   function deleteEvent(id, ev) {
     const owner = ev && ev.ownerUid && currentUser && ev.ownerUid !== currentUser.uid ? ev : null;
     if (owner) {
-      if (!isMaster) return;
-      if (!window.confirm(`${owner.ownerName || "팀원"}님의 일정 '${owner.title}'을(를) 삭제할까요?\n되돌릴 수 없어요.`)) return;
-      setFormOpen(false);
-      changeOthersEvent(owner.ownerUid, owner.ownerName, { id: owner.id }, true);
+      if (!isMaster) { showNotice("마스터 계정으로 로그인해야 다른 팀원의 일정을 지울 수 있어요."); return; }
+      setConfirmDelete(owner); // 화면 안 확인 창 (브라우저 confirm은 차단될 수 있음)
       return;
     }
     const removed = events.find(ev => ev.id === id);
@@ -1816,6 +1819,33 @@ export default function CalendarTodoApp() {
                 ))}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* 다른 팀원 일정 삭제 확인 */}
+      {confirmDelete && (
+        <div className="fixed inset-0 flex items-center justify-center px-4" style={{ backgroundColor: "rgba(17,24,39,0.35)", zIndex: 90 }}>
+          <div className="w-full max-w-xs rounded-2xl p-5" style={{ backgroundColor: SURFACE }}>
+            <p className="text-sm font-semibold mb-1" style={{ color: "#111827" }}>일정을 삭제할까요?</p>
+            <p className="text-xs mb-4" style={{ color: "#6B7280" }}>
+              {confirmDelete.ownerName || "팀원"}님의 '{confirmDelete.title}' 일정을 삭제합니다. 되돌릴 수 없어요.
+            </p>
+            <div className="flex gap-2">
+              <button onClick={() => setConfirmDelete(null)} className="flex-1 py-2 rounded-lg text-sm" style={{ backgroundColor: "#F3F4F6", color: "#374151" }}>취소</button>
+              <button
+                onClick={() => {
+                  const o = confirmDelete;
+                  setConfirmDelete(null);
+                  setFormOpen(false);
+                  changeOthersEvent(o.ownerUid, o.ownerName, { id: o.id }, true);
+                }}
+                className="flex-1 py-2 rounded-lg text-sm font-semibold text-white"
+                style={{ backgroundColor: "#EF4444" }}
+              >
+                삭제
+              </button>
+            </div>
           </div>
         </div>
       )}
