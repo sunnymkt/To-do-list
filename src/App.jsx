@@ -211,6 +211,10 @@ function buildGrid(year, month) {
 }
 
 const seedEvents = [];
+
+// 마스터(관리자) 계정: 다른 팀원이 공유한 일정도 수정·삭제할 수 있습니다.
+// Firestore 보안 규칙(firestore.rules)의 isMaster()와 같은 UID를 넣어야 실제로 저장됩니다.
+const MASTER_UIDS = ["gspJ1p6cE7OLS239RrSk3zmRwG93"]; // shkim
 const seedTodos = [];
 
 // 사용자 아이디를 Firebase 인증용 이메일 형식으로 변환합니다 (내부용, 실제 이메일 불필요).
@@ -379,6 +383,7 @@ export default function CalendarTodoApp() {
   // --- 로그인/인증 상태 ---
   const [authChecked, setAuthChecked] = useState(false);
   const [currentUser, setCurrentUser] = useState(null);
+  const isMaster = !!currentUser && MASTER_UIDS.includes(currentUser.uid);
   const [authForm, setAuthForm] = useState({ username: "", password: "" });
   const [authError, setAuthError] = useState("");
   const [authLoading, setAuthLoading] = useState(false);
@@ -599,7 +604,8 @@ export default function CalendarTodoApp() {
     setFormOpen(true);
   }
   function openEventForEdit(ev) {
-    if (ev.ownerUid && currentUser && ev.ownerUid !== currentUser.uid) { // 다른 팀원의 일정은 수정 불가
+    const others = !!(ev.ownerUid && currentUser && ev.ownerUid !== currentUser.uid);
+    if (others && !isMaster) { // 다른 팀원의 일정은 마스터만 수정 가능
       showNotice(`${ev.ownerName || "다른 팀원"}님이 등록한 일정이라 수정할 수 없어요. 등록한 계정에서 수정해 주세요.`);
       return;
     }
@@ -607,15 +613,46 @@ export default function CalendarTodoApp() {
     setPreviewDate(null);
     setPreviewRect(null);
     const hasRange = !!ev.endDate && ev.endDate !== ev.date;
-    setForm({ id: ev.id, date: ev.date, endDate: ev.endDate || ev.date, continuous: hasRange, time: ev.time, title: ev.title, type: ev.type, shared: ev.shared !== false });
+    setForm({ id: ev.id, date: ev.date, endDate: ev.endDate || ev.date, continuous: hasRange, time: ev.time, title: ev.title, type: ev.type, shared: ev.shared !== false,
+      ownerUid: others ? ev.ownerUid : null, ownerName: others ? ev.ownerName : null });
     setFormOpen(true);
+  }
+
+  // 마스터가 다른 팀원의 일정을 고치거나 지울 때: 그 사람의 원본(calendarData)과 공유본(sharedEvents)을 함께 바꿉니다.
+  async function changeOthersEvent(ownerUid, ownerName, payload, remove) {
+    const ref = doc(db, "calendarData", ownerUid);
+    const sharedRef = doc(db, "sharedEvents", `${ownerUid}_${payload.id}`);
+    try {
+      const snap = await getDoc(ref);
+      const list = snap.exists() && Array.isArray(snap.data().events) ? snap.data().events : [];
+      const original = list.find(e => e.id === payload.id);
+      if (!original && !remove) {
+        showNotice("원본 일정을 찾지 못했어요. 등록한 사람이 이미 지웠을 수 있어요.");
+        return;
+      }
+      let updated = null;
+      if (original) {
+        const next = remove
+          ? list.filter(e => e.id !== payload.id)
+          : list.map(e => e.id === payload.id ? (updated = { ...e, ...payload }) : e)
+              .sort((a, b) => a.date === b.date ? (a.time || "").localeCompare(b.time || "") : a.date.localeCompare(b.date));
+        await setDoc(ref, { events: next }, { merge: true });
+      }
+      if (remove || !updated || updated.shared === false) await deleteDoc(sharedRef);
+      else await setDoc(sharedRef, { ...updated, ownerUid, ownerName: ownerName || "" });
+      showNotice(`${ownerName || "팀원"}님의 일정을 ${remove ? "삭제" : "수정"}했어요.`);
+    } catch (err) {
+      showNotice("권한이 없어 저장하지 못했어요. Firestore 보안 규칙에 마스터 권한이 적용됐는지 확인해 주세요.");
+    }
   }
   function submitEvent(e) {
     e.preventDefault();
     if (!form.title.trim()) return;
     const finalEndDate = form.continuous && form.endDate && form.endDate >= form.date ? form.endDate : form.date;
     const payload = { id: form.id, date: form.date, endDate: finalEndDate, time: form.time, title: form.title, type: form.type, shared: form.shared };
-    if (form.id) {
+    if (form.id && form.ownerUid) {
+      changeOthersEvent(form.ownerUid, form.ownerName, payload, false);
+    } else if (form.id) {
       // 다른 곳(냥비서 등)에서 추가돼 목록에 아직 없으면 새로 넣습니다.
       setEvents(prev => (prev.some(ev => ev.id === form.id) ? prev.map(ev => ev.id === form.id ? payload : ev) : [...prev, payload]).sort((a, b) =>
         a.date === b.date ? a.time.localeCompare(b.time) : a.date.localeCompare(b.date)
@@ -627,7 +664,15 @@ export default function CalendarTodoApp() {
     }
     setFormOpen(false);
   }
-  function deleteEvent(id) {
+  function deleteEvent(id, ev) {
+    const owner = ev && ev.ownerUid && currentUser && ev.ownerUid !== currentUser.uid ? ev : null;
+    if (owner) {
+      if (!isMaster) return;
+      if (!window.confirm(`${owner.ownerName || "팀원"}님의 일정 '${owner.title}'을(를) 삭제할까요?\n되돌릴 수 없어요.`)) return;
+      setFormOpen(false);
+      changeOthersEvent(owner.ownerUid, owner.ownerName, { id: owner.id }, true);
+      return;
+    }
     const removed = events.find(ev => ev.id === id);
     setEvents(prev => prev.filter(ev => ev.id !== id));
     setFormOpen(false);
@@ -1574,7 +1619,7 @@ export default function CalendarTodoApp() {
               ) : (
                 todayEvents.map(ev => {
                   const s = styleFor(ev.type);
-                  const mine = !ev.ownerUid || ev.ownerUid === currentUser.uid;
+                  const mine = !ev.ownerUid || ev.ownerUid === currentUser.uid || isMaster;
                   return (
                     <div key={`${ev.ownerUid}_${ev.id}`} className="flex gap-2.5 items-start py-2 group" style={{ borderBottom: "1px solid #F1F2F6" }}>
                       <span className="self-stretch rounded-sm flex-shrink-0" style={{ width: "4px", backgroundColor: s.dot }} />
@@ -1589,7 +1634,7 @@ export default function CalendarTodoApp() {
                           <button onClick={() => openEventForEdit(ev)} className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 text-gray-300 hover:text-gray-600 transition-opacity flex-shrink-0">
                             <Pencil size={13} />
                           </button>
-                          <button onClick={() => deleteEvent(ev.id)} className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 text-gray-300 hover:text-red-500 transition-opacity flex-shrink-0">
+                          <button onClick={() => deleteEvent(ev.id, ev)} className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 text-gray-300 hover:text-red-500 transition-opacity flex-shrink-0">
                             <Trash2 size={13} />
                           </button>
                         </>
@@ -1619,7 +1664,7 @@ export default function CalendarTodoApp() {
               ) : (
                 <>
                   {upcomingList.slice(0, 8).map(ev => {
-                    const mine = !ev.ownerUid || ev.ownerUid === currentUser.uid;
+                    const mine = !ev.ownerUid || ev.ownerUid === currentUser.uid || isMaster;
                     const { md, wd } = dateWithWeekday(ev.date);
                     return (
                       <div key={`${ev.ownerUid}_${ev.id}`} className="flex items-center gap-2.5 py-[7px] group">
@@ -1636,7 +1681,7 @@ export default function CalendarTodoApp() {
                             <button onClick={() => openEventForEdit(ev)} title="수정" className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 text-gray-300 hover:text-gray-600 transition-opacity flex-shrink-0">
                               <Pencil size={12} />
                             </button>
-                            <button onClick={() => deleteEvent(ev.id)} title="삭제" className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 text-gray-300 hover:text-red-500 transition-opacity flex-shrink-0">
+                            <button onClick={() => deleteEvent(ev.id, ev)} title="삭제" className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 text-gray-300 hover:text-red-500 transition-opacity flex-shrink-0">
                               <Trash2 size={12} />
                             </button>
                           </>
@@ -1719,7 +1764,8 @@ export default function CalendarTodoApp() {
             ) : (
               <div className="flex flex-col gap-1.5">
                 {previewEvents.map(ev => {
-                  const mine = !ev.ownerUid || !currentUser || ev.ownerUid === currentUser.uid;
+                  const own = !ev.ownerUid || !currentUser || ev.ownerUid === currentUser.uid;
+                  const mine = own || isMaster;
                   return (
                     <div key={`${ev.ownerUid}_${ev.id}`} className="flex items-start gap-1">
                       <button
@@ -1733,7 +1779,7 @@ export default function CalendarTodoApp() {
                           <p className="text-xs font-medium" style={{ color: "#111827" }}>{ev.title}</p>
                           <p className="text-xs text-gray-400">
                             {ev.endDate && ev.endDate !== ev.date ? `${ev.date} ~ ${ev.endDate} · ${ev.time}` : ev.time}
-                            {!mine && ` · ${ev.ownerName || "다른 팀원"}`}
+                            {!own && ` · ${ev.ownerName || "다른 팀원"}`}
                           </p>
                         </div>
                       </button>
@@ -1742,7 +1788,7 @@ export default function CalendarTodoApp() {
                           <button onClick={() => openEventForEdit(ev)} title="수정" className="p-1 rounded-md text-gray-400 hover:text-gray-700 hover:bg-gray-100 flex-shrink-0">
                             <Pencil size={13} />
                           </button>
-                          <button onClick={() => { setPreviewDate(null); setPreviewRect(null); deleteEvent(ev.id); }} title="삭제" className="p-1 rounded-md text-gray-400 hover:text-red-500 hover:bg-gray-100 flex-shrink-0">
+                          <button onClick={() => { setPreviewDate(null); setPreviewRect(null); deleteEvent(ev.id, ev); }} title="삭제" className="p-1 rounded-md text-gray-400 hover:text-red-500 hover:bg-gray-100 flex-shrink-0">
                             <Trash2 size={13} />
                           </button>
                         </>
@@ -1850,7 +1896,9 @@ export default function CalendarTodoApp() {
         <div className="fixed inset-0 z-50 flex items-center justify-center px-4" style={{ backgroundColor: "rgba(17,24,39,0.35)" }}>
           <div className="w-full max-w-sm rounded-2xl p-5" style={{ backgroundColor: SURFACE }}>
             <div className="flex items-center justify-between mb-4">
-              <span className="text-sm font-semibold" style={{ color: "#111827" }}>{form.id ? "일정 수정" : "일정 추가"}</span>
+              <span className="text-sm font-semibold" style={{ color: "#111827" }}>{form.id ? "일정 수정" : "일정 추가"}
+                {form.ownerUid && <span className="ml-1.5 text-xs font-medium px-1.5 py-0.5 rounded" style={{ backgroundColor: "#FEF3C7", color: "#92400E" }}>{form.ownerName || "팀원"}님 일정 · 관리자 수정</span>}
+              </span>
               <button type="button" onClick={() => setFormOpen(false)} className="text-gray-400 hover:text-gray-600">
                 <X size={16} />
               </button>
@@ -1995,7 +2043,7 @@ export default function CalendarTodoApp() {
             {form.id && (
               <button
                 type="button"
-                onClick={() => deleteEvent(form.id)}
+                onClick={() => deleteEvent(form.id, form.ownerUid ? { ...form, ownerUid: form.ownerUid, ownerName: form.ownerName } : null)}
                 className="w-full py-2.5 rounded-lg text-sm font-medium mt-2 flex items-center justify-center gap-1.5"
                 style={{ color: "#EF4444", backgroundColor: "rgba(239,68,68,0.08)" }}
               >
