@@ -9,7 +9,7 @@ import {
 } from "firebase/auth";
 import { doc, getDoc, setDoc, deleteDoc, collection, onSnapshot } from "firebase/firestore";
 
-const BG = "#F8F9FC";
+const BG = "#F5F6FA";
 const SURFACE = "#FFFFFF";
 const SURFACE_ALT = "#EEF2FF";
 const SIDEBAR_BG = "#F5F6FA";
@@ -138,9 +138,70 @@ function addDays(dateStr, n) {
   dt.setDate(dt.getDate() + n);
   return fmtDate(dt.getFullYear(), dt.getMonth(), dt.getDate());
 }
+// --- 공휴일 · 기념일 · 월별 이슈 (2027 Issue Calendar 기준) ---
+const HOLIDAYS = {
+  // 2026
+  "2026-01-01": "신정", "2026-02-16": "설날 연휴", "2026-02-17": "설날", "2026-02-18": "설날 연휴",
+  "2026-03-01": "삼일절", "2026-03-02": "삼일절 대체 휴일", "2026-05-01": "노동절", "2026-05-05": "어린이날",
+  "2026-05-24": "부처님오신날", "2026-05-25": "부처님오신날 대체 휴일", "2026-06-03": "지방선거", "2026-06-06": "현충일",
+  "2026-07-17": "제헌절", "2026-08-15": "광복절", "2026-08-17": "광복절 대체 휴일",
+  "2026-09-24": "추석 연휴", "2026-09-25": "추석", "2026-09-26": "추석 연휴",
+  "2026-10-03": "개천절", "2026-10-05": "개천절 대체 휴일", "2026-10-09": "한글날", "2026-12-25": "성탄절",
+  // 2027
+  "2027-01-01": "신정", "2027-02-06": "설날 연휴", "2027-02-07": "설날", "2027-02-08": "설날 연휴", "2027-02-09": "설날 대체 휴일",
+  "2027-03-01": "삼일절", "2027-05-01": "노동절", "2027-05-03": "노동절 대체 휴일", "2027-05-05": "어린이날",
+  "2027-05-13": "부처님오신날", "2027-06-06": "현충일", "2027-07-17": "제헌절", "2027-07-19": "제헌절 대체 휴일",
+  "2027-08-15": "광복절", "2027-08-16": "광복절 대체 휴일", "2027-09-14": "추석 연휴", "2027-09-15": "추석", "2027-09-16": "추석 연휴",
+  "2027-10-03": "개천절", "2027-10-04": "개천절 대체 휴일", "2027-10-09": "한글날", "2027-10-11": "한글날 대체 휴일",
+  "2027-12-25": "성탄절", "2027-12-27": "성탄절 대체 휴일",
+};
+// 매년 같은 날짜의 기념일
+const OBS_FIXED = {
+  "02-14": "밸런타인데이", "03-14": "화이트데이", "03-22": "세계 물의 날", "04-01": "만우절", "04-05": "식목일",
+  "04-22": "지구의 날", "05-08": "어버이날", "05-15": "스승의 날", "05-21": "부부의 날", "06-05": "환경의 날",
+  "08-08": "고양이의 날", "10-31": "할로윈데이", "11-11": "빼빼로데이",
+};
+// 해마다 날짜가 바뀌는 절기·이벤트
+const OBS_DATED = {
+  "2027-01-05": "소한", "2027-01-20": "대한", "2027-02-04": "입춘", "2027-07-20": "초복", "2027-08-09": "말복",
+  "2027-11-26": "블랙프라이데이", "2027-12-22": "동지",
+  "2026-12-22": "동지",
+};
+// y27: 2027년에만 해당하는 이슈·키워드
+const MONTH_ISSUES = [
+  { issues: ["새해", "연말정산"], kw: ["#새해", "#신년계획", "#연말정산"], y27: { kw: ["#붉은양의해"] } },
+  { issues: ["설날", "졸업"], kw: ["#설날", "#졸업", "#새학기준비", "#밸런타인데이"] },
+  { issues: ["개강/새학기", "벚꽃"], kw: ["#신입생", "#새학기", "#개강", "#화이트데이"] },
+  { issues: ["식목일", "만우절", "지구의 날"], kw: ["#벚꽃명소", "#피크닉", "#중간고사"] },
+  { issues: ["가정의 달", "종합소득세 신고"], kw: ["#어린이날", "#어버이날", "#스승의날", "#종소세"] },
+  { issues: ["환경의 날"], kw: ["#단오", "#장마", "#기말고사"], y27: { issues: ["여자월드컵"] } },
+  { issues: ["여름휴가/방학"], kw: ["#방학", "#바캉스", "#해수욕장", "#초복"] },
+  { issues: ["광복절"], kw: ["#여름휴가", "#말복", "#열대야", "#수능D-100"], y27: { issues: ["충청 U대회"] } },
+  { issues: ["추석"], kw: ["#추석연휴", "#추석선물", "#대학축제", "#캠핑"] },
+  { issues: ["한글날"], kw: ["#단풍", "#중간고사", "#할로윈"] },
+  { issues: ["수능", "빼빼로데이", "블랙프라이데이"], kw: ["#수능응원", "#김장", "#연말세일"] },
+  { issues: ["크리스마스", "연말연초"], kw: ["#눈", "#한파", "#선물", "#크리스마스"] },
+];
+function holidayOf(dateStr) {
+  return HOLIDAYS[dateStr] || "";
+}
+function observanceOf(dateStr) {
+  return OBS_DATED[dateStr] || OBS_FIXED[dateStr.slice(5)] || "";
+}
+function monthIssueFor(year, month) {
+  const m = MONTH_ISSUES[month];
+  const extra = year === 2027 && m.y27 ? m.y27 : {};
+  return { issues: [...m.issues, ...(extra.issues || [])], kw: [...m.kw, ...(extra.kw || [])] };
+}
+function holidaysInMonth(year, month) {
+  const prefix = `${year}-${pad(month + 1)}-`;
+  return Object.keys(HOLIDAYS).filter(k => k.startsWith(prefix)).sort()
+    .map(k => ({ date: k, day: parseInt(k.slice(8), 10), name: HOLIDAYS[k] }));
+}
+// 월요일 시작 그리드 (2027 Project Diary 구성)
 function buildGrid(year, month) {
   const first = new Date(year, month, 1);
-  const startWeekday = first.getDay();
+  const startWeekday = (first.getDay() + 6) % 7;
   const daysInMonth = new Date(year, month + 1, 0).getDate();
   const cells = [];
   for (let i = 0; i < startWeekday; i++) cells.push(null);
@@ -188,9 +249,9 @@ async function saveUserData(uid, data) {
 
 function AuthScreen({ form, setForm, onSubmit, error, loading }) {
   return (
-    <div className="w-full min-h-screen flex items-center justify-center px-4" style={{ backgroundColor: BG, fontFamily: "Inter, ui-sans-serif, system-ui, sans-serif" }}>
-      <style>{`@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');`}</style>
-      <form onSubmit={onSubmit} className="w-full max-w-sm rounded-xl p-6" style={{ backgroundColor: SURFACE, border: "1px solid #D6DAE3" }}>
+    <div className="w-full min-h-screen flex items-center justify-center px-4" style={{ backgroundColor: BG, fontFamily: "'Noto Sans KR', ui-sans-serif, system-ui, sans-serif" }}>
+      <style>{`@import url('https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&display=swap');`}</style>
+      <form onSubmit={onSubmit} className="w-full max-w-sm rounded-2xl p-6" style={{ backgroundColor: SURFACE, border: "1px solid #E5E7EB" }}>
         <h1 className="text-base font-semibold mb-1" style={{ color: "#111827" }}>마케팅부 일정관리</h1>
         <p className="text-xs text-gray-500 mb-5">로그인해서 내 일정을 확인하세요</p>
 
@@ -234,8 +295,8 @@ function AuthScreen({ form, setForm, onSubmit, error, loading }) {
 
 function NameSetupScreen({ name, setName, onSubmit, loading }) {
   return (
-    <div className="w-full min-h-screen flex items-center justify-center px-4" style={{ backgroundColor: BG, fontFamily: "Inter, ui-sans-serif, system-ui, sans-serif" }}>
-      <form onSubmit={onSubmit} className="w-full max-w-sm rounded-xl p-6" style={{ backgroundColor: SURFACE, border: "1px solid #D6DAE3" }}>
+    <div className="w-full min-h-screen flex items-center justify-center px-4" style={{ backgroundColor: BG, fontFamily: "'Noto Sans KR', ui-sans-serif, system-ui, sans-serif" }}>
+      <form onSubmit={onSubmit} className="w-full max-w-sm rounded-2xl p-6" style={{ backgroundColor: SURFACE, border: "1px solid #E5E7EB" }}>
         <h1 className="text-base font-semibold mb-1" style={{ color: "#111827" }}>이름을 알려주세요</h1>
         <p className="text-xs text-gray-500 mb-5">처음 로그인하셨네요. 캘린더에 표시될 이름을 한 번만 입력해주세요.</p>
         <input
@@ -671,9 +732,10 @@ export default function CalendarTodoApp() {
 
   // --- 월간/주간 보기 ---
   const [calendarView, setCalendarView] = useState("month"); // "month" | "week"
+  const [mainTab, setMainTab] = useState("calendar"); // "calendar" | "todo" | "yearly"
   const [weekStart, setWeekStart] = useState(() => {
     const t = new Date();
-    t.setDate(t.getDate() - t.getDay());
+    t.setDate(t.getDate() - ((t.getDay() + 6) % 7));
     return fmtDate(t.getFullYear(), t.getMonth(), t.getDate());
   });
   const weekDates = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(weekStart, i)), [weekStart]);
@@ -682,7 +744,7 @@ export default function CalendarTodoApp() {
   }
   function goTodayWeek() {
     const t = new Date();
-    t.setDate(t.getDate() - t.getDay());
+    t.setDate(t.getDate() - ((t.getDay() + 6) % 7));
     setWeekStart(fmtDate(t.getFullYear(), t.getMonth(), t.getDate()));
   }
 
@@ -823,7 +885,7 @@ export default function CalendarTodoApp() {
 
   if (!authChecked) {
     return (
-      <div className="w-full min-h-screen flex items-center justify-center" style={{ backgroundColor: BG, fontFamily: "Inter, ui-sans-serif, system-ui, sans-serif" }}>
+      <div className="w-full min-h-screen flex items-center justify-center" style={{ backgroundColor: BG, fontFamily: "'Noto Sans KR', ui-sans-serif, system-ui, sans-serif" }}>
         <p className="text-sm text-gray-400">확인하는 중...</p>
       </div>
     );
@@ -854,489 +916,631 @@ export default function CalendarTodoApp() {
 
   if (!loaded) {
     return (
-      <div className="w-full min-h-screen flex items-center justify-center" style={{ backgroundColor: BG, fontFamily: "Inter, ui-sans-serif, system-ui, sans-serif" }}>
+      <div className="w-full min-h-screen flex items-center justify-center" style={{ backgroundColor: BG, fontFamily: "'Noto Sans KR', ui-sans-serif, system-ui, sans-serif" }}>
         <p className="text-sm text-gray-400">저장된 일정을 불러오는 중...</p>
       </div>
     );
   }
 
-  return (
-    <div className="w-full min-h-screen overflow-x-hidden" style={{ backgroundColor: BG, fontFamily: "Inter, ui-sans-serif, system-ui, sans-serif" }}>
-      <style>{`@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');`}</style>
+  // --- 목업 스타일 화면용 파생 값 (데이터는 그대로, 보여주는 방식만) ---
+  const LINE = "#E5E7EB";
+  const cardStyle = { backgroundColor: SURFACE, border: `1px solid ${LINE}` };
+  const DOW_HEADERS = ["월", "화", "수", "목", "금", "토", "일"];
+  const issueInfo = monthIssueFor(viewYear, viewMonth);
+  const monthPrefix = `${viewYear}-${pad(viewMonth + 1)}`;
+  const monthEvents = visibleEvents.filter(ev => ev.date <= `${monthPrefix}-31` && (ev.endDate || ev.date) >= `${monthPrefix}-01`);
+  const monthTodos = todos.filter(t => t.date.startsWith(monthPrefix));
+  const monthHolidays = holidaysInMonth(viewYear, viewMonth);
+  const upcomingList = upcomingGrouped.flatMap(g => g.events);
+  const todayLabel = (() => { const d = new Date(); return `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 ${WEEKDAYS[d.getDay()]}요일`; })();
+  function dDayLabel(dateStr) {
+    const n = -daysLate(dateStr);
+    return n === 0 ? "D-day" : `D-${n}`;
+  }
+  function pillStyle(active) {
+    return active
+      ? { backgroundColor: "#111827", color: "#FFFFFF", border: "1px solid #111827" }
+      : { backgroundColor: "#FFFFFF", color: "#374151", border: `1px solid ${LINE}` };
+  }
+  function goToTodayAll() {
+    goToday();
+    goTodayWeek();
+  }
 
-      <div className="mx-auto px-3 sm:px-6 py-5 sm:py-8" style={{ maxWidth: "1680px" }}>
+  // 할 일 한 줄 (사이드바·할 일 탭 공용) — 체크, 지연 표시, 수정, 삭제
+  function renderTodoRow(t, showDate = false) {
+    if (editingTodoId === t.id) {
+      return (
+        <div key={t.id} className="flex items-center gap-2 py-1.5">
+          <input
+            autoFocus
+            value={editingTodoText}
+            onChange={(e) => setEditingTodoText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") saveEditTodo();
+              if (e.key === "Escape") cancelEditTodo();
+            }}
+            className="flex-1 min-w-0 text-sm px-2.5 py-1.5 rounded-lg outline-none border"
+            style={{ backgroundColor: SIDEBAR_BG, borderColor: ACCENT }}
+          />
+          <input
+            type="date"
+            value={editingTodoDate}
+            onChange={(e) => setEditingTodoDate(e.target.value)}
+            className="text-xs px-1.5 py-1.5 rounded-lg outline-none border border-gray-200 flex-shrink-0"
+            style={{ backgroundColor: SIDEBAR_BG, width: "8.5rem" }}
+          />
+          <button onClick={saveEditTodo} className="flex-shrink-0" style={{ color: ACCENT }}>
+            <Check size={15} />
+          </button>
+          <button onClick={cancelEditTodo} className="text-gray-300 hover:text-gray-500 flex-shrink-0">
+            <X size={15} />
+          </button>
+        </div>
+      );
+    }
+    const late = !t.done && t.originalDueDate ? daysLate(t.originalDueDate) : 0;
+    return (
+      <div key={t.id} className="flex items-center gap-2.5 group py-1.5" style={{ minHeight: "40px", borderBottom: "1px solid #F1F2F6" }}>
+        <input
+          type="checkbox"
+          checked={t.done}
+          onChange={() => toggleTodo(t.id)}
+          className="flex-shrink-0 cursor-pointer"
+          style={{ width: "18px", height: "18px", accentColor: ACCENT }}
+        />
+        <span className={`text-sm flex-1 min-w-0 ${t.done ? "line-through text-gray-400" : ""}`} style={{ color: t.done ? undefined : "#111827" }}>
+          {t.text}
+          {showDate && <span className="text-xs text-gray-400 ml-1.5">{shortDateLabel(t.date)}</span>}
+        </span>
+        {late > 0 && (
+          <span className="text-xs font-bold flex-shrink-0" style={{ color: "#DC2626" }}>{late}일 지연</span>
+        )}
+        <button onClick={() => startEditTodo(t)} className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 text-gray-300 hover:text-gray-600 transition-opacity flex-shrink-0">
+          <Pencil size={13} />
+        </button>
+        <button onClick={() => deleteTodo(t.id)} className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 text-gray-300 hover:text-red-500 transition-opacity flex-shrink-0">
+          <Trash2 size={13} />
+        </button>
+      </div>
+    );
+  }
+
+  // 할 일 입력 (사이드바·할 일 탭 공용)
+  function renderTodoInput() {
+    return (
+      <>
+        <div className="flex gap-2 mt-2">
+          <input
+            value={newTodo}
+            onChange={(e) => setNewTodo(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") addTodo(); }}
+            placeholder="할 일 입력 후 Enter"
+            className="flex-1 min-w-0 text-sm px-3 rounded-[10px] outline-none border focus:border-gray-300"
+            style={{ backgroundColor: "#F8F9FC", borderColor: LINE, height: "40px" }}
+          />
+          <button onClick={addTodo} className="px-3 rounded-[10px] text-white flex items-center justify-center" style={{ backgroundColor: ACCENT }}>
+            <Plus size={15} />
+          </button>
+        </div>
+        <div className="flex items-center gap-1.5 mt-2">
+          {[["오늘", todayStr()], ["내일", addDays(todayStr(), 1)]].map(([label, val]) => (
+            <button
+              key={label}
+              onClick={() => setNewTodoDate(val)}
+              className="text-xs font-medium px-2.5 py-1 rounded-lg border flex-shrink-0"
+              style={{
+                borderColor: newTodoDate === val ? ACCENT : LINE,
+                backgroundColor: newTodoDate === val ? ACCENT_SOFT : "transparent",
+                color: newTodoDate === val ? ACCENT : "#6B7280",
+              }}
+            >
+              {label}
+            </button>
+          ))}
+          <input
+            type="date"
+            value={newTodoDate}
+            onChange={(e) => setNewTodoDate(e.target.value)}
+            className="text-xs px-1.5 py-1 rounded-lg outline-none border border-gray-200 flex-1 min-w-0"
+            style={{ backgroundColor: "#F8F9FC" }}
+          />
+        </div>
+        {newTodoDate !== todayStr() && (
+          <p className="text-xs mt-2" style={{ color: ACCENT }}>
+            {(() => { const [, m, d] = newTodoDate.split("-"); return `${parseInt(m, 10)}월 ${parseInt(d, 10)}일`; })()} 할 일로 추가돼요 (캘린더에서 확인 가능)
+          </p>
+        )}
+      </>
+    );
+  }
+
+  const futureTodos = todos.filter(t => t.date > todayStr()).sort((a, b) => a.date.localeCompare(b.date));
+  const pastDoneTodos = todos.filter(t => t.date < todayStr()).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 30);
+
+  return (
+    <div className="w-full min-h-screen overflow-x-hidden" style={{ backgroundColor: BG, color: "#111827", fontFamily: "'Noto Sans KR', ui-sans-serif, system-ui, sans-serif" }}>
+      <style>{`@import url('https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&display=swap');`}</style>
+
+      <div className="mx-auto px-3 sm:px-6 py-4 sm:py-6 flex flex-col gap-4" style={{ maxWidth: "1440px" }}>
         {/* Header */}
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 mb-5 sm:mb-6">
-          <div className="flex items-center gap-3 flex-wrap">
-            <div className="flex items-center gap-2">
-              <div className="w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0" style={{ backgroundColor: ACCENT_SOFT }}>
-                <CalendarDays size={18} style={{ color: ACCENT }} />
-              </div>
-              <h1 className="text-sm font-semibold whitespace-nowrap" style={{ color: "#111827" }}>마케팅부 일정관리</h1>
-            </div>
-            <div className="pl-3 ml-1 border-l" style={{ borderColor: "#E5E7EB" }}>
-              <p className="text-sm font-semibold" style={{ color: "#111827" }}>
-                {greetingText()}, {currentUser.displayName || currentUser.email}님 👋
-              </p>
-              <p className="text-xs text-gray-400">
-                오늘 일정 {todayEvents.length}개 · 남은 할 일 {todayTodos.filter(t => !t.done).length}개
-              </p>
-              {eventSaveError && (
-                <p className="text-xs mt-0.5" style={{ color: "#EF4444" }}>일정 저장에 실패했습니다.</p>
-              )}
-              {todoSaveError && (
-                <p className="text-xs mt-0.5" style={{ color: "#EF4444" }}>할 일 저장에 실패했습니다.</p>
-              )}
-            </div>
+        <header className="rounded-2xl px-4 sm:px-6 py-4 flex flex-wrap items-center gap-x-6 gap-y-3" style={cardStyle}>
+          <div className="flex flex-col gap-0.5" style={{ flex: "1 1 280px" }}>
+            <span className="text-xs font-bold flex items-center gap-1.5" style={{ color: ACCENT, letterSpacing: "0.02em" }}>
+              <CalendarDays size={14} /> 마케팅부 일정관리
+            </span>
+            <h1 className="text-lg sm:text-[22px] font-extrabold m-0" style={{ color: "#111827" }}>
+              {greetingText()}, {currentUser.displayName || currentUser.email}님
+            </h1>
+            <span className="text-[13px]" style={{ color: "#6B7280" }}>
+              {todayLabel} · 오늘 일정 {todayEvents.length}개 · 남은 할 일 {todayTodos.filter(t => !t.done).length}개
+            </span>
+            {eventSaveError && <span className="text-xs" style={{ color: "#DC2626" }}>일정 저장에 실패했습니다.</span>}
+            {todoSaveError && <span className="text-xs" style={{ color: "#DC2626" }}>할 일 저장에 실패했습니다.</span>}
           </div>
 
-          <div className="flex items-center gap-2 w-full lg:w-auto flex-wrap justify-end">
-            <div className="relative flex-1 lg:flex-none lg:w-64">
-              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+          <div className="relative" style={{ flex: "1 1 300px", maxWidth: "420px" }}>
+            <label className="flex items-center gap-2 rounded-[10px] px-3.5" style={{ backgroundColor: "#F1F2F6", height: "44px" }}>
+              <Search size={16} className="flex-shrink-0" style={{ color: "#6B7280" }} />
               <input
                 ref={searchInputRef}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="일정, 할 일, 담당자를 검색하세요..."
-                className="w-full text-xs pl-8 pr-12 py-2 rounded-xl outline-none border border-gray-200 focus:border-gray-300"
-                style={{ backgroundColor: SIDEBAR_BG }}
+                className="flex-1 min-w-0 bg-transparent outline-none text-sm"
+                style={{ color: "#111827" }}
               />
-              <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-gray-300 hidden sm:inline">Ctrl K</span>
-              {searchResults.length > 0 && (
-                <div
-                  className="absolute left-0 right-0 mt-1 rounded-lg overflow-y-auto"
-                  style={{ top: "100%", maxHeight: "320px", backgroundColor: SURFACE, border: "1px solid #D6DAE3", boxShadow: "0 8px 20px rgba(17,24,39,0.12)", zIndex: 50 }}
-                >
-                  {searchResults.map(ev => (
-                    <button
-                      key={`${ev.ownerUid}_${ev.id}`}
-                      onClick={() => { openEventForEdit(ev); setSearchQuery(""); }}
-                      className="flex items-center gap-2 w-full text-left px-3 py-2 hover:bg-gray-50"
-                    >
-                      {renderBadge(ev, 14)}
-                      <span className="text-xs text-gray-400 flex-shrink-0">{shortDateLabel(ev.date)}</span>
-                      <span className="text-xs truncate" style={{ color: "#111827" }}>{ev.title}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+              <span className="text-xs text-gray-400 hidden sm:inline flex-shrink-0">Ctrl K</span>
+            </label>
+            {searchResults.length > 0 && (
+              <div
+                className="absolute left-0 right-0 mt-1 rounded-xl overflow-y-auto"
+                style={{ top: "100%", maxHeight: "320px", backgroundColor: SURFACE, border: `1px solid ${LINE}`, boxShadow: "0 8px 20px rgba(17,24,39,0.12)", zIndex: 50 }}
+              >
+                {searchResults.map(ev => (
+                  <button
+                    key={`${ev.ownerUid}_${ev.id}`}
+                    onClick={() => { openEventForEdit(ev); setSearchQuery(""); }}
+                    className="flex items-center gap-2 w-full text-left px-3 py-2 hover:bg-gray-50"
+                  >
+                    {renderBadge(ev, 14)}
+                    <span className="text-xs text-gray-400 flex-shrink-0">{shortDateLabel(ev.date)}</span>
+                    <span className="text-xs truncate" style={{ color: "#111827" }}>{ev.title}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
 
+          <div className="flex items-center gap-2">
             <button
               onClick={() => openFormForDate(todayStr())}
-              className="flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium text-white transition-opacity hover:opacity-90 whitespace-nowrap"
-              style={{ backgroundColor: ACCENT }}
+              className="flex items-center justify-center gap-1.5 px-[18px] rounded-[10px] text-sm font-bold text-white transition-opacity hover:opacity-90 whitespace-nowrap"
+              style={{ backgroundColor: ACCENT, height: "44px" }}
             >
-              <Plus size={16} /> 일정 추가
+              <Plus size={16} strokeWidth={2.5} /> 일정 추가
             </button>
 
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="application/json"
-              onChange={handleImportFile}
-              className="hidden"
-            />
+            <input ref={fileInputRef} type="file" accept="application/json" onChange={handleImportFile} className="hidden" />
 
             <div className="relative" ref={menuRef}>
               <button
                 onClick={() => setMenuOpen(o => !o)}
-                className="p-2 rounded-xl border border-gray-200 text-gray-500 hover:bg-gray-50"
+                className="flex items-center justify-center rounded-[10px] text-gray-500 hover:bg-gray-50"
+                style={{ border: `1px solid ${LINE}`, width: "44px", height: "44px" }}
+                aria-label="메뉴"
               >
-                <MoreHorizontal size={16} />
+                <MoreHorizontal size={18} />
               </button>
               {menuOpen && (
                 <div
-                  className="absolute right-0 mt-1 rounded-lg overflow-hidden"
-                  style={{ top: "100%", width: "170px", backgroundColor: SURFACE, border: "1px solid #D6DAE3", boxShadow: "0 8px 20px rgba(17,24,39,0.12)", zIndex: 50 }}
+                  className="absolute right-0 mt-1 rounded-xl overflow-hidden"
+                  style={{ top: "100%", width: "170px", backgroundColor: SURFACE, border: `1px solid ${LINE}`, boxShadow: "0 8px 20px rgba(17,24,39,0.12)", zIndex: 50 }}
                 >
-                  <button
-                    onClick={() => { exportData(); setMenuOpen(false); }}
-                    className="flex items-center gap-2 w-full text-left px-3 py-2 text-xs text-gray-600 hover:bg-gray-50"
-                  >
+                  <button onClick={() => { exportData(); setMenuOpen(false); }} className="flex items-center gap-2 w-full text-left px-3 py-2.5 text-xs text-gray-600 hover:bg-gray-50">
                     <Download size={14} /> 백업 내보내기
                   </button>
-                  <button
-                    onClick={() => { triggerImport(); setMenuOpen(false); }}
-                    className="flex items-center gap-2 w-full text-left px-3 py-2 text-xs text-gray-600 hover:bg-gray-50"
-                  >
+                  <button onClick={() => { triggerImport(); setMenuOpen(false); }} className="flex items-center gap-2 w-full text-left px-3 py-2.5 text-xs text-gray-600 hover:bg-gray-50">
                     <Upload size={14} /> 백업 가져오기
                   </button>
-                  <button
-                    onClick={() => signOut(auth)}
-                    className="flex items-center gap-2 w-full text-left px-3 py-2 text-xs text-gray-600 hover:bg-gray-50"
-                    style={{ borderTop: "1px solid #F1F2F6" }}
-                  >
+                  <button onClick={() => signOut(auth)} className="flex items-center gap-2 w-full text-left px-3 py-2.5 text-xs text-gray-600 hover:bg-gray-50" style={{ borderTop: "1px solid #F1F2F6" }}>
                     <LogOut size={14} /> 로그아웃
                   </button>
                 </div>
               )}
             </div>
           </div>
-        </div>
+        </header>
 
-        <div className="flex flex-col lg:flex-row gap-4 sm:gap-6">
-          {/* 왼쪽 사이드바 (데스크톱 전용) */}
-          <div className="hidden lg:flex flex-col w-48 flex-shrink-0 gap-4">
-            <div className="rounded-xl p-2" style={{ backgroundColor: SURFACE, border: "1px solid #D6DAE3" }}>
-              <button
-                onClick={() => calendarSectionRef.current?.scrollIntoView({ behavior: "smooth" })}
-                className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium"
-                style={{ backgroundColor: ACCENT_SOFT, color: ACCENT }}
-              >
-                <CalendarDays size={16} /> 캘린더
-              </button>
-              <button
-                onClick={() => todoSectionRef.current?.scrollIntoView({ behavior: "smooth" })}
-                className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium text-gray-600 hover:bg-gray-50"
-              >
-                <ListTodo size={16} /> 할 일
-              </button>
-              <button
-                onClick={() => { setAssigneeFilter("all"); calendarSectionRef.current?.scrollIntoView({ behavior: "smooth" }); }}
-                className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium text-gray-600 hover:bg-gray-50"
-              >
-                <Users size={16} /> 팀 일정
-              </button>
-            </div>
-
-            <div className="rounded-xl p-3" style={{ backgroundColor: SURFACE, border: "1px solid #D6DAE3" }}>
-              <p className="text-xs font-semibold text-gray-400 px-1 mb-2">담당자 필터</p>
-              <div className="flex flex-col gap-0.5">
+        {/* 탭 + 담당자 필터 */}
+        <nav className="flex flex-wrap items-center gap-2">
+          {[["calendar", "캘린더"], ["todo", "할 일"], ["yearly", "연간 이슈"]].map(([key, label]) => (
+            <button
+              key={key}
+              onClick={() => setMainTab(key)}
+              className="px-4 rounded-[10px] text-sm font-bold"
+              style={{ height: "40px", ...pillStyle(mainTab === key) }}
+            >
+              {label}
+            </button>
+          ))}
+          <div className="flex-1" />
+          <span className="text-xs hidden sm:inline" style={{ color: "#6B7280" }}>담당자 필터</span>
+          <div className="flex items-center gap-1.5 overflow-x-auto max-w-full">
+            {[["all", "전체", null], ["me", "나", null], ...assigneeOptions.map(n => [n, n, personColor(n)])].map(([key, label, color]) => {
+              const active = assigneeFilter === key;
+              return (
                 <button
-                  onClick={() => setAssigneeFilter("all")}
-                  className="w-full flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium text-left"
-                  style={{ backgroundColor: assigneeFilter === "all" ? ACCENT : "transparent", color: assigneeFilter === "all" ? "#fff" : "#374151" }}
+                  key={key}
+                  onClick={() => setAssigneeFilter(key)}
+                  title={label}
+                  className="px-2.5 rounded-full text-xs font-bold flex items-center gap-1.5 flex-shrink-0"
+                  style={{
+                    height: "32px",
+                    minWidth: "32px",
+                    backgroundColor: active ? (color || "#111827") : "#FFFFFF",
+                    color: active ? "#FFFFFF" : "#374151",
+                    border: `1px solid ${active ? (color || "#111827") : LINE}`,
+                  }}
                 >
-                  전체
+                  {color && !active && <span className="w-2 h-2 rounded-full" style={{ backgroundColor: color }} />}
+                  {label}
                 </button>
-                <button
-                  onClick={() => setAssigneeFilter("me")}
-                  className="w-full flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium text-left"
-                  style={{ backgroundColor: assigneeFilter === "me" ? ACCENT : "transparent", color: assigneeFilter === "me" ? "#fff" : "#374151" }}
-                >
-                  나
-                </button>
-                {assigneeOptions.map(name => (
-                  <button
-                    key={name}
-                    onClick={() => setAssigneeFilter(name)}
-                    className="w-full flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs text-left"
-                    style={{ backgroundColor: assigneeFilter === name ? ACCENT_SOFT : "transparent", color: assigneeFilter === name ? ACCENT : "#374151" }}
-                  >
-                    <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: personColor(name) }} />
-                    {name}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="rounded-xl p-3" style={{ backgroundColor: SURFACE, border: "1px solid #D6DAE3" }}>
-              <p className="text-xs font-semibold text-gray-400 px-1 mb-2">일정 유형</p>
-              <div className="flex flex-col gap-0.5">
-                {Object.entries(TYPE_STYLES).map(([key, s]) => (
-                  <div key={key} className="flex items-center gap-2 px-3 py-1.5 text-xs text-gray-600">
-                    {React.createElement(s.icon, { size: 13, style: { color: s.dot, flexShrink: 0 } })}
-                    {s.label}
-                  </div>
-                ))}
-              </div>
-            </div>
+              );
+            })}
           </div>
+        </nav>
 
-        <div ref={calendarSectionRef} className="grid grid-cols-1 md:grid-cols-5 xl:grid-cols-7 gap-4 sm:gap-6 flex-1 min-w-0">
-          {/* Calendar */}
-          <div className="md:col-span-4 xl:col-span-5 rounded-xl p-3 sm:p-5 min-w-0 overflow-hidden" style={{ backgroundColor: SURFACE, border: "1px solid #D6DAE3" }}>
-            <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
-              <div className="flex items-center gap-2 px-3 py-1.5 rounded-full" style={{ backgroundColor: ACCENT_SOFT }}>
-                <CalendarDays size={16} style={{ color: ACCENT }} />
-                <span className="text-sm font-semibold" style={{ color: ACCENT }}>
-                  {calendarView === "month" ? monthLabel : `${dateWithWeekday(weekDates[0]).md} ~ ${dateWithWeekday(weekDates[6]).md}`}
-                </span>
-              </div>
-              <div className="flex items-center gap-1">
-                <div className="flex items-center rounded-lg overflow-hidden border border-gray-200 mr-1">
-                  <button
-                    onClick={() => setCalendarView("month")}
-                    className="px-2.5 py-1 text-xs font-medium"
-                    style={{ backgroundColor: calendarView === "month" ? ACCENT_SOFT : "transparent", color: calendarView === "month" ? ACCENT : "#6B7280" }}
-                  >
-                    월
-                  </button>
-                  <button
-                    onClick={() => setCalendarView("week")}
-                    className="px-2.5 py-1 text-xs font-medium"
-                    style={{ backgroundColor: calendarView === "week" ? ACCENT_SOFT : "transparent", color: calendarView === "week" ? ACCENT : "#6B7280" }}
-                  >
-                    주
-                  </button>
-                </div>
-                <button onClick={() => calendarView === "month" ? changeMonth(-1) : changeWeek(-1)} className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-500">
-                  <ChevronLeft size={16} />
-                </button>
-                <button onClick={() => calendarView === "month" ? goToday() : goTodayWeek()} className="px-2.5 py-1 rounded-lg text-xs font-medium text-gray-600 hover:bg-gray-100">
-                  오늘
-                </button>
-                <button onClick={() => calendarView === "month" ? changeMonth(1) : changeWeek(1)} className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-500">
-                  <ChevronRight size={16} />
-                </button>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-1.5 overflow-x-auto mb-3 lg:hidden">
-              <button
-                onClick={() => setAssigneeFilter("all")}
-                className="text-xs font-medium px-2.5 py-1 rounded-full flex-shrink-0"
-                style={{ backgroundColor: assigneeFilter === "all" ? ACCENT : "#F3F4F6", color: assigneeFilter === "all" ? "#fff" : "#6B7280" }}
-              >
-                전체
-              </button>
-              <button
-                onClick={() => setAssigneeFilter("me")}
-                className="text-xs font-medium px-2.5 py-1 rounded-full flex-shrink-0"
-                style={{ backgroundColor: assigneeFilter === "me" ? ACCENT : "#F3F4F6", color: assigneeFilter === "me" ? "#fff" : "#6B7280" }}
-              >
-                나
-              </button>
-              {assigneeOptions.map(name => (
-                <button
-                  key={name}
-                  onClick={() => setAssigneeFilter(name)}
-                  className="text-xs font-medium px-2.5 py-1 rounded-full flex-shrink-0"
-                  style={{ backgroundColor: assigneeFilter === name ? ACCENT : "#F3F4F6", color: assigneeFilter === name ? "#fff" : "#6B7280" }}
-                >
-                  {name}
-                </button>
-              ))}
-            </div>
-
-            {calendarView === "month" ? (
+        <div className="flex flex-wrap gap-4 items-start">
+          {/* 메인 카드 */}
+          <main className="rounded-2xl p-3 sm:p-5 min-w-0 overflow-hidden" style={{ ...cardStyle, flex: "999 1 640px" }} ref={calendarSectionRef}>
+            {mainTab === "calendar" && (
               <>
-            <div className="grid grid-cols-7 gap-1 mb-1" style={{ gridTemplateColumns: isMobile ? "1fr 2fr 2fr 2fr 2fr 2fr 1fr" : undefined }}>
-              {WEEKDAYS.map((w, i) => (
-                <div key={w} className="text-center text-xs font-medium py-1 min-w-0"
-                  style={{ color: i === 0 ? "#EF4444" : i === 6 ? ACCENT : "#6B7280" }}>
-                  {w}
-                </div>
-              ))}
-            </div>
-
-            <div className="grid grid-cols-7 gap-1" style={{ position: "relative", gridTemplateColumns: isMobile ? "1fr 2fr 2fr 2fr 2fr 2fr 1fr" : undefined }}>
-              {grid.map((day, idx) => {
-                const col = idx % 7;
-                const row = Math.floor(idx / 7);
-                if (day === null) return <div key={idx} className="min-h-24 sm:min-h-28 lg:min-h-36 rounded-lg min-w-0" style={{ gridColumn: col + 1, gridRow: row + 1, backgroundColor: col === 6 ? "#F7F9FD" : "transparent" }} />;
-                const dateStr = fmtDate(viewYear, viewMonth, day);
-                const isToday = dateStr === todayStr();
-                const dayEvents = eventsByDate[dateStr] || [];
-                const dayTodos = todosByDate[dateStr] || [];
-                const coveredByMultiDay = multiDayEvents.some(ev => dateStr >= ev.date && dateStr <= ev.endDate);
-                const hasContent = eventsOnDate(dateStr).length > 0 || dayTodos.length > 0;
-                const maxShown = isMobile ? 2 : 4;
-                const shownEvents = dayEvents.slice(0, isMobile ? 1 : 3);
-                const todoSlots = Math.max(0, maxShown - shownEvents.length);
-                const shownTodos = dayTodos.slice(0, todoSlots);
-                const extra = (dayEvents.length - shownEvents.length) + (dayTodos.length - shownTodos.length);
-                const weekday = idx % 7;
-                return (
-                  <div
-                    key={idx}
-                    role="button"
-                    tabIndex={0}
-                    onClick={(e) => handleCellClick(e, dateStr)}
-                    onKeyDown={(e) => { if (e.key === "Enter") handleCellClick(e, dateStr); }}
-                    onMouseEnter={(e) => handleCellEnter(e, dateStr, hasContent)}
-                    onMouseLeave={handleCellLeave}
-                    className="min-h-24 sm:min-h-28 lg:min-h-36 rounded-lg p-1 sm:p-1.5 text-left flex flex-col gap-1 border border-transparent hover:border-gray-200 hover:-translate-y-0.5 hover:shadow-sm transition-all cursor-pointer min-w-0"
-                    style={{ backgroundColor: isToday ? SURFACE_ALT : weekday === 6 ? "#F7F9FD" : "transparent", gridColumn: col + 1, gridRow: row + 1 }}
-                  >
-                    <span
-                      className="text-xs font-semibold w-6 h-6 flex items-center justify-center rounded-full"
-                      style={{
-                        color: isToday ? "#FFFFFF" : weekday === 0 ? "#EF4444" : weekday === 6 ? ACCENT : "#111827",
-                        backgroundColor: isToday ? ACCENT : "transparent",
-                        boxShadow: isToday ? "0 0 0 3px rgba(79,115,245,0.18)" : "none",
-                      }}
-                    >
-                      {day}
-                    </span>
-                    <div className="flex flex-col gap-0.5 min-w-0" style={{ marginTop: coveredByMultiDay ? "20px" : undefined }}>
-                      {shownEvents.map(ev => (
-                        <button
-                          key={`${ev.ownerUid}_${ev.id}`}
-                          onClick={(e) => { e.stopPropagation(); openEventForEdit(ev); }}
-                          title={`${ev.time} ${ev.title}`}
-                          className="text-xs px-1 py-0.5 rounded truncate flex items-center gap-1 w-full min-w-0 text-left hover:bg-gray-50"
-                        >
-                          <span className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ backgroundColor: personColor(ev.ownerName) }} />
-                          <span className="text-gray-400 flex-shrink-0">{ev.time}</span>
-                          <span className="truncate" style={{ color: "#374151" }}>{ev.title}</span>
-                        </button>
-                      ))}
-                      {shownTodos.map(td => (
-                        <button
-                          key={td.id}
-                          onClick={(e) => { e.stopPropagation(); toggleTodo(td.id); }}
-                          title={td.text}
-                          className="text-xs px-1.5 py-0.5 rounded truncate flex items-center gap-1 w-full min-w-0 text-left"
-                          style={{ backgroundColor: TODO_SOFT, color: td.done ? "#9CA3AF" : TODO_TEXT }}
-                        >
-                          <span
-                            className="w-2.5 h-2.5 rounded-sm border flex items-center justify-center flex-shrink-0"
-                            style={{ borderColor: "#9CA3AF", backgroundColor: td.done ? "#9CA3AF" : "transparent" }}
-                          >
-                            {td.done && <Check size={8} color="#FFFFFF" strokeWidth={3} />}
-                          </span>
-                          <span className={`truncate ${td.done ? "line-through" : ""}`}>{td.text}</span>
-                        </button>
-                      ))}
-                      {extra > 0 && (
-                        <span className="text-xs text-gray-400 px-1.5">+{extra}개 더</span>
-                      )}
-                    </div>
+                {/* 툴바 */}
+                <div className="flex flex-wrap items-center gap-2 sm:gap-3 mb-3.5">
+                  <button onClick={() => calendarView === "month" ? changeMonth(-1) : changeWeek(-1)} aria-label="이전" className="flex items-center justify-center rounded-[10px] hover:bg-gray-50" style={{ width: "36px", height: "36px", border: `1px solid ${LINE}`, color: "#374151" }}>
+                    <ChevronLeft size={16} />
+                  </button>
+                  <h2 className="m-0 text-lg sm:text-xl font-extrabold text-center" style={{ minWidth: "128px" }}>
+                    {calendarView === "month" ? monthLabel : `${dateWithWeekday(weekDates[0]).md} ~ ${dateWithWeekday(weekDates[6]).md}`}
+                  </h2>
+                  <button onClick={() => calendarView === "month" ? changeMonth(1) : changeWeek(1)} aria-label="다음" className="flex items-center justify-center rounded-[10px] hover:bg-gray-50" style={{ width: "36px", height: "36px", border: `1px solid ${LINE}`, color: "#374151" }}>
+                    <ChevronRight size={16} />
+                  </button>
+                  <button onClick={goToTodayAll} className="px-3.5 rounded-[10px] text-[13px] font-bold hover:bg-gray-50" style={{ height: "36px", border: `1px solid ${LINE}`, color: "#374151" }}>
+                    오늘
+                  </button>
+                  <div className="flex items-center rounded-[10px] overflow-hidden" style={{ border: `1px solid ${LINE}` }}>
+                    {[["month", "월"], ["week", "주"]].map(([key, label]) => (
+                      <button
+                        key={key}
+                        onClick={() => setCalendarView(key)}
+                        className="px-3 text-[13px] font-bold"
+                        style={{ height: "34px", backgroundColor: calendarView === key ? "#111827" : "transparent", color: calendarView === key ? "#fff" : "#6B7280" }}
+                      >
+                        {label}
+                      </button>
+                    ))}
                   </div>
-                );
-              })}
-              {barSegments.map(seg => (
-                <button
-                  key={seg.key}
-                  onClick={(e) => { e.stopPropagation(); openEventForEdit(seg.ev); }}
-                  title={`${seg.ev.time} ${seg.ev.title}`}
-                  className="text-xs rounded truncate flex items-center gap-1 text-left px-1.5"
-                  style={{
-                    gridColumnStart: seg.segStartCol + 1,
-                    gridColumnEnd: seg.segEndCol + 2,
-                    gridRowStart: seg.row + 1,
-                    alignSelf: "start",
-                    justifySelf: "stretch",
-                    marginTop: "22px",
-                    height: "18px",
-                    zIndex: 5,
-                    backgroundColor: hexToRgba(personColor(seg.ev.ownerName), 0.14),
-                    color: "#374151",
-                  }}
-                >
-                  <span className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ backgroundColor: personColor(seg.ev.ownerName) }} />
-                  <span className="opacity-70">{seg.ev.time}</span>
-                  <span className="truncate">{seg.ev.title}</span>
-                </button>
-              ))}
-              {Array.from({ length: Math.max(0, grid.length / 7 - 1) }).map((_, row) => (
-                <div
-                  key={`week-divider-${row}`}
-                  style={{
-                    gridColumnStart: 1,
-                    gridColumnEnd: 8,
-                    gridRowStart: row + 1,
-                    alignSelf: "end",
-                    height: "1px",
-                    backgroundColor: "#EEF0F4",
-                    pointerEvents: "none",
-                  }}
-                />
-              ))}
-            </div>
-              </>
-            ) : (
-              <div className="flex flex-col gap-2">
-                {weekDates.map(dateStr => {
-                  const dEvents = eventsOnDate(dateStr);
-                  const dTodos = todosByDate[dateStr] || [];
-                  const { md, wd } = dateWithWeekday(dateStr);
-                  const isToday = dateStr === todayStr();
-                  return (
-                    <div key={dateStr} className="rounded-lg p-2.5" style={{ backgroundColor: isToday ? SURFACE_ALT : "transparent", border: "1px solid #EEF0F4" }}>
-                      <div className="flex items-center gap-2 mb-1.5">
-                        <span className="text-sm font-bold" style={{ color: isToday ? ACCENT : "#111827" }}>{md}</span>
-                        <span className="text-xs text-gray-400">({wd})</span>
-                        <button onClick={() => openFormForDate(dateStr)} className="ml-auto text-gray-300 hover:text-gray-600">
-                          <Plus size={14} />
-                        </button>
-                      </div>
-                      {dEvents.length === 0 && dTodos.length === 0 ? (
-                        <p className="text-xs text-gray-300 py-1">일정 없음</p>
-                      ) : (
-                        <div className="flex flex-col gap-1">
-                          {dEvents.map(ev => (
-                            <button
-                              key={`${ev.ownerUid}_${ev.id}`}
-                              onClick={() => openEventForEdit(ev)}
-                              className="flex items-center gap-2 text-left px-2 py-1 rounded-md hover:bg-gray-50"
-                            >
-                              {renderBadge(ev, 14)}
-                              {React.createElement(styleFor(ev.type).icon, { size: 12, style: { color: styleFor(ev.type).dot, flexShrink: 0 } })}
-                              <span className="text-xs text-gray-400 flex-shrink-0">{ev.time}</span>
-                              <span className="text-xs truncate" style={{ color: "#111827" }}>{ev.title}</span>
-                            </button>
-                          ))}
-                          {dTodos.map(td => (
-                            <button
-                              key={td.id}
-                              onClick={() => toggleTodo(td.id)}
-                              className="flex items-center gap-2 text-left px-2 py-1 rounded-md hover:bg-gray-50"
-                            >
-                              <span
-                                className="w-3 h-3 rounded-sm border flex items-center justify-center flex-shrink-0"
-                                style={{ borderColor: "#9CA3AF", backgroundColor: td.done ? "#9CA3AF" : "transparent" }}
-                              >
-                                {td.done && <Check size={8} color="#FFFFFF" strokeWidth={3} />}
-                              </span>
-                              <span className={`text-xs truncate ${td.done ? "line-through text-gray-400" : "text-gray-700"}`}>{td.text}</span>
-                            </button>
-                          ))}
+                  <div className="flex-1" />
+                  <div className="flex flex-wrap gap-3 text-xs" style={{ color: "#6B7280" }}>
+                    {Object.entries(TYPE_STYLES).map(([key, s]) => (
+                      <span key={key} className="flex items-center gap-1.5">
+                        <span className="rounded-full" style={{ width: "10px", height: "10px", backgroundColor: s.dot }} />{s.label}
+                      </span>
+                    ))}
+                    <span className="flex items-center gap-1.5">
+                      <span className="rounded-full" style={{ width: "10px", height: "10px", backgroundColor: "#EF4444" }} />공휴일
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      <span className="rounded-sm" style={{ width: "10px", height: "10px", backgroundColor: "#9CA3AF" }} />할 일
+                    </span>
+                  </div>
+                </div>
+
+                {/* 월별 주요 이슈 */}
+                {calendarView === "month" && (
+                  <div className="flex flex-wrap items-center gap-2 rounded-xl px-3.5 py-2.5 mb-3.5" style={{ backgroundColor: "#F7F9FD" }}>
+                    <span className="text-xs font-bold" style={{ color: "#374151" }}>{viewMonth + 1}월 주요 이슈</span>
+                    <span className="text-[13px] font-bold" style={{ color: "#111827" }}>{issueInfo.issues.join(" · ")}</span>
+                    {issueInfo.kw.map(k => (
+                      <span key={k} className="text-xs rounded-full px-2.5 py-0.5" style={{ color: "#3B5BDB", backgroundColor: "#EEF2FF" }}>{k}</span>
+                    ))}
+                  </div>
+                )}
+
+                {calendarView === "month" ? (
+                  <>
+                    <div className="grid grid-cols-7" style={{ borderBottom: `1px solid ${LINE}`, gridTemplateColumns: "repeat(7, minmax(0, 1fr))" }}>
+                      {DOW_HEADERS.map((w, i) => (
+                        <div key={w} className="text-xs font-bold px-1.5 sm:px-2.5 py-2 min-w-0" style={{ color: i === 6 ? "#DC2626" : i === 5 ? "#2563EB" : "#6B7280" }}>
+                          {w}
                         </div>
-                      )}
+                      ))}
                     </div>
-                  );
-                })}
-              </div>
+
+                    <div className="grid grid-cols-7" style={{ position: "relative", gridTemplateColumns: "repeat(7, minmax(0, 1fr))" }}>
+                      {grid.map((day, idx) => {
+                        const col = idx % 7;
+                        const row = Math.floor(idx / 7);
+                        const cellBorder = { borderLeft: col === 0 ? "none" : "1px solid #EEF0F4", borderBottom: "1px solid #EEF0F4" };
+                        if (day === null) return <div key={idx} className="min-h-24 sm:min-h-28 lg:min-h-32 min-w-0" style={{ gridColumn: col + 1, gridRow: row + 1, backgroundColor: "#FAFBFD", ...cellBorder }} />;
+                        const dateStr = fmtDate(viewYear, viewMonth, day);
+                        const isToday = dateStr === todayStr();
+                        const holiday = holidayOf(dateStr);
+                        const observance = observanceOf(dateStr);
+                        const dayEvents = eventsByDate[dateStr] || [];
+                        const dayTodos = todosByDate[dateStr] || [];
+                        const coveredByMultiDay = multiDayEvents.some(ev => dateStr >= ev.date && dateStr <= ev.endDate);
+                        const hasContent = eventsOnDate(dateStr).length > 0 || dayTodos.length > 0 || !!holiday || !!observance;
+                        const maxShown = isMobile ? 2 : 3;
+                        const shownEvents = dayEvents.slice(0, isMobile ? 1 : 2);
+                        const todoSlots = Math.max(0, maxShown - shownEvents.length);
+                        const shownTodos = dayTodos.slice(0, todoSlots);
+                        const extra = (dayEvents.length - shownEvents.length) + (dayTodos.length - shownTodos.length);
+                        const isSat = col === 5;
+                        const isRed = col === 6 || !!holiday;
+                        return (
+                          <div
+                            key={idx}
+                            role="button"
+                            tabIndex={0}
+                            onClick={(e) => handleCellClick(e, dateStr)}
+                            onKeyDown={(e) => { if (e.key === "Enter") handleCellClick(e, dateStr); }}
+                            onMouseEnter={(e) => handleCellEnter(e, dateStr, hasContent)}
+                            onMouseLeave={handleCellLeave}
+                            className="min-h-24 sm:min-h-28 lg:min-h-32 p-1 sm:p-1.5 text-left flex flex-col gap-[3px] hover:bg-gray-50 transition-colors cursor-pointer min-w-0"
+                            style={{ backgroundColor: isToday ? "#F5F8FF" : undefined, gridColumn: col + 1, gridRow: row + 1, ...cellBorder }}
+                          >
+                            <div className="flex items-center gap-1 min-w-0">
+                              <span
+                                className="text-xs font-bold w-6 h-6 flex items-center justify-center rounded-full flex-shrink-0"
+                                style={{
+                                  color: isToday ? "#FFFFFF" : isRed ? "#DC2626" : isSat ? "#2563EB" : "#111827",
+                                  backgroundColor: isToday ? ACCENT : "transparent",
+                                }}
+                              >
+                                {day}
+                              </span>
+                              {holiday && (
+                                <span className="text-[11px] font-bold truncate" style={{ color: "#DC2626" }}>{holiday}</span>
+                              )}
+                            </div>
+                            <div className="flex flex-col gap-[3px] min-w-0" style={{ marginTop: coveredByMultiDay ? "20px" : undefined }}>
+                              {shownEvents.map(ev => {
+                                const s = styleFor(ev.type);
+                                return (
+                                  <button
+                                    key={`${ev.ownerUid}_${ev.id}`}
+                                    onClick={(e) => { e.stopPropagation(); openEventForEdit(ev); }}
+                                    title={`${ev.time} ${ev.title}${ev.ownerName ? ` · ${ev.ownerName}` : ""}`}
+                                    className="text-[11px] leading-4 px-1.5 py-0.5 rounded-md truncate flex items-center gap-1 w-full min-w-0 text-left font-medium"
+                                    style={{ backgroundColor: s.soft, color: s.text }}
+                                  >
+                                    <span className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ backgroundColor: personColor(ev.ownerName) }} />
+                                    <span className="truncate">{ev.time} {ev.title}</span>
+                                  </button>
+                                );
+                              })}
+                              {shownTodos.map(td => (
+                                <button
+                                  key={td.id}
+                                  onClick={(e) => { e.stopPropagation(); toggleTodo(td.id); }}
+                                  title={td.text}
+                                  className="text-[11px] leading-4 px-1.5 py-0.5 rounded-md truncate flex items-center gap-1 w-full min-w-0 text-left"
+                                  style={{ backgroundColor: TODO_SOFT, color: td.done ? "#9CA3AF" : TODO_TEXT }}
+                                >
+                                  <span
+                                    className="w-2.5 h-2.5 rounded-sm border flex items-center justify-center flex-shrink-0"
+                                    style={{ borderColor: "#9CA3AF", backgroundColor: td.done ? "#9CA3AF" : "transparent" }}
+                                  >
+                                    {td.done && <Check size={8} color="#FFFFFF" strokeWidth={3} />}
+                                  </span>
+                                  <span className={`truncate ${td.done ? "line-through" : ""}`}>{td.text}</span>
+                                </button>
+                              ))}
+                              {extra > 0 && (
+                                <span className="text-[11px] px-1.5" style={{ color: "#6B7280" }}>+{extra}개 더</span>
+                              )}
+                              {observance && (
+                                <span className="text-[11px] px-1.5 truncate mt-auto" style={{ color: "#6B7280" }}>{observance}</span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                      {barSegments.map(seg => {
+                        const s = styleFor(seg.ev.type);
+                        return (
+                          <button
+                            key={seg.key}
+                            onClick={(e) => { e.stopPropagation(); openEventForEdit(seg.ev); }}
+                            title={`${seg.ev.time} ${seg.ev.title}`}
+                            className="text-[11px] rounded-md truncate flex items-center gap-1 text-left px-1.5 font-medium"
+                            style={{
+                              gridColumnStart: seg.segStartCol + 1,
+                              gridColumnEnd: seg.segEndCol + 2,
+                              gridRowStart: seg.row + 1,
+                              alignSelf: "start",
+                              justifySelf: "stretch",
+                              margin: "30px 4px 0",
+                              height: "18px",
+                              zIndex: 5,
+                              backgroundColor: s.soft,
+                              color: s.text,
+                            }}
+                          >
+                            <span className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ backgroundColor: personColor(seg.ev.ownerName) }} />
+                            <span className="opacity-70">{seg.ev.time}</span>
+                            <span className="truncate">{seg.ev.title}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <p className="text-xs mt-2.5 mb-0" style={{ color: "#6B7280" }}>
+                      날짜에 마우스를 올리면 전체 일정을 미리볼 수 있어요 · 월요일 시작
+                    </p>
+                  </>
+                ) : (
+                  <div className="flex flex-col gap-2">
+                    {weekDates.map(dateStr => {
+                      const dEvents = eventsOnDate(dateStr);
+                      const dTodos = todosByDate[dateStr] || [];
+                      const { md, wd } = dateWithWeekday(dateStr);
+                      const isToday = dateStr === todayStr();
+                      const holiday = holidayOf(dateStr);
+                      const observance = observanceOf(dateStr);
+                      const red = wd === "일" || !!holiday;
+                      return (
+                        <div key={dateStr} className="rounded-xl p-3" style={{ backgroundColor: isToday ? "#F5F8FF" : "transparent", border: "1px solid #EEF0F4" }}>
+                          <div className="flex items-center gap-2 mb-1.5">
+                            <span className="text-sm font-extrabold" style={{ color: isToday ? ACCENT : red ? "#DC2626" : wd === "토" ? "#2563EB" : "#111827" }}>{md}</span>
+                            <span className="text-xs text-gray-400">({wd})</span>
+                            {holiday && <span className="text-xs font-bold" style={{ color: "#DC2626" }}>{holiday}</span>}
+                            {observance && <span className="text-xs" style={{ color: "#6B7280" }}>{observance}</span>}
+                            <button onClick={() => openFormForDate(dateStr)} className="ml-auto text-gray-300 hover:text-gray-600">
+                              <Plus size={15} />
+                            </button>
+                          </div>
+                          {dEvents.length === 0 && dTodos.length === 0 ? (
+                            <p className="text-xs text-gray-300 py-1">일정 없음</p>
+                          ) : (
+                            <div className="flex flex-col gap-1">
+                              {dEvents.map(ev => {
+                                const s = styleFor(ev.type);
+                                return (
+                                  <button
+                                    key={`${ev.ownerUid}_${ev.id}`}
+                                    onClick={() => openEventForEdit(ev)}
+                                    className="flex items-center gap-2 text-left px-2 py-1.5 rounded-lg"
+                                    style={{ backgroundColor: s.soft }}
+                                  >
+                                    {renderBadge(ev, 14)}
+                                    <span className="text-xs flex-shrink-0" style={{ color: s.text }}>{ev.time}</span>
+                                    <span className="text-xs font-medium truncate" style={{ color: s.text }}>{ev.title}</span>
+                                  </button>
+                                );
+                              })}
+                              {dTodos.map(td => (
+                                <button
+                                  key={td.id}
+                                  onClick={() => toggleTodo(td.id)}
+                                  className="flex items-center gap-2 text-left px-2 py-1 rounded-lg hover:bg-gray-50"
+                                >
+                                  <span
+                                    className="w-3 h-3 rounded-sm border flex items-center justify-center flex-shrink-0"
+                                    style={{ borderColor: "#9CA3AF", backgroundColor: td.done ? "#9CA3AF" : "transparent" }}
+                                  >
+                                    {td.done && <Check size={8} color="#FFFFFF" strokeWidth={3} />}
+                                  </span>
+                                  <span className={`text-xs truncate ${td.done ? "line-through text-gray-400" : "text-gray-700"}`}>{td.text}</span>
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
             )}
 
-            <div className="lg:hidden flex flex-wrap items-center gap-x-4 gap-y-2 mt-4 pt-4" style={{ borderTop: "1px solid #F1F2F6" }}>
-              <div className="flex items-center gap-1.5 text-xs text-gray-500">
-                <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: ACCENT }} /> 회의
-              </div>
-              <div className="flex items-center gap-1.5 text-xs text-gray-500">
-                <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: IMPORTANT }} /> 중요 일정
-              </div>
-              <div className="flex items-center gap-1.5 text-xs text-gray-500">
-                <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: TRIP }} /> 출장
-              </div>
-              <div className="flex items-center gap-1.5 text-xs text-gray-500">
-                <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: VACATION }} /> 휴가
-              </div>
-              <div className="flex items-center gap-1.5 text-xs text-gray-500">
-                <span className="w-2.5 h-2.5 rounded-sm" style={{ backgroundColor: "#9CA3AF" }} /> 할 일
-              </div>
-              <div className="text-xs text-gray-300 sm:ml-auto hidden sm:block">날짜에 마우스를 올리면 전체 일정을 미리볼 수 있어요</div>
-            </div>
-          </div>
+            {mainTab === "todo" && (
+              <>
+                <h2 className="m-0 mb-1 text-xl font-extrabold">할 일</h2>
+                <p className="m-0 mb-4 text-[13px]" style={{ color: "#6B7280" }}>완료하지 못한 할 일은 다음날로 자동 이월됩니다.</p>
+                <div className="flex flex-wrap gap-4">
+                  {[
+                    ["오늘", todayTodos, false],
+                    ["예정", futureTodos, true],
+                    ["지난 할 일", pastDoneTodos, true],
+                  ].map(([title, list, showDate]) => (
+                    <section key={title} className="rounded-xl p-3.5 min-w-0" style={{ flex: "1 1 260px", border: `1px solid ${LINE}` }}>
+                      <h3 className="m-0 mb-2.5 text-sm font-extrabold">
+                        {title} <span className="font-medium" style={{ color: "#6B7280" }}>{list.length}</span>
+                      </h3>
+                      {list.length === 0 ? (
+                        <p className="text-xs text-gray-400 py-2">없음</p>
+                      ) : (
+                        list.map(t => renderTodoRow(t, showDate))
+                      )}
+                      {title === "오늘" && renderTodoInput()}
+                    </section>
+                  ))}
+                </div>
+              </>
+            )}
 
-          {/* Right column: Today's events, Today's todos, Upcoming */}
-          <div className="md:col-span-1 xl:col-span-2 grid grid-cols-1 xl:grid-cols-1 2xl:grid-cols-2 gap-4 sm:gap-6">
-          <div className="flex flex-col gap-4 sm:gap-6">
-            <div className="rounded-xl p-4 sm:p-5" style={{ backgroundColor: SURFACE, border: "1px solid #D6DAE3" }}>
-              <div className="flex items-center gap-2 mb-3">
-                <CalendarDays size={16} style={{ color: ACCENT }} />
-                <span className="text-sm font-semibold" style={{ color: "#111827" }}>오늘 일정</span>
-              </div>
+            {mainTab === "yearly" && (
+              <>
+                <div className="flex items-center gap-2 mb-1">
+                  <button onClick={() => setViewYear(y => y - 1)} aria-label="이전 해" className="flex items-center justify-center rounded-[10px] hover:bg-gray-50" style={{ width: "32px", height: "32px", border: `1px solid ${LINE}`, color: "#374151" }}>
+                    <ChevronLeft size={15} />
+                  </button>
+                  <h2 className="m-0 text-xl font-extrabold">{viewYear} 연간 이슈</h2>
+                  <button onClick={() => setViewYear(y => y + 1)} aria-label="다음 해" className="flex items-center justify-center rounded-[10px] hover:bg-gray-50" style={{ width: "32px", height: "32px", border: `1px solid ${LINE}`, color: "#374151" }}>
+                    <ChevronRight size={15} />
+                  </button>
+                </div>
+                <p className="m-0 mb-4 text-[13px]" style={{ color: "#6B7280" }}>
+                  월별 주요 이슈·시즈널 키워드·공휴일과 내 일정 수입니다. 달을 누르면 캘린더로 이동해요.
+                </p>
+                <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))" }}>
+                  {MONTH_ISSUES.map((_, i) => {
+                    const info = monthIssueFor(viewYear, i);
+                    const hols = holidaysInMonth(viewYear, i);
+                    const prefix = `${viewYear}-${pad(i + 1)}`;
+                    const evCount = visibleEvents.filter(ev => ev.date <= `${prefix}-31` && (ev.endDate || ev.date) >= `${prefix}-01`).length;
+                    const isCur = viewYear === now.getFullYear() && i === now.getMonth();
+                    return (
+                      <button
+                        key={i}
+                        onClick={() => { setViewMonth(i); setCalendarView("month"); setMainTab("calendar"); }}
+                        className="text-left rounded-xl p-3.5 flex flex-col gap-2 hover:shadow-sm transition-shadow"
+                        style={{ backgroundColor: "#FFFFFF", border: `1px solid ${isCur ? ACCENT : LINE}`, color: "#111827" }}
+                      >
+                        <span className="flex items-baseline gap-2">
+                          <span className="text-2xl font-extrabold" style={{ color: ACCENT }}>{String(i + 1).padStart(2, "0")}</span>
+                          <span className="text-sm font-bold">{info.issues.join(" · ")}</span>
+                        </span>
+                        <span className="flex flex-wrap gap-1">
+                          {info.kw.map(k => (
+                            <span key={k} className="text-[11px] rounded-full px-2 py-0.5" style={{ color: "#3B5BDB", backgroundColor: "#EEF2FF" }}>{k}</span>
+                          ))}
+                        </span>
+                        <span className="text-xs leading-[18px]" style={{ color: "#DC2626" }}>
+                          {hols.length ? hols.map(h => `${h.day}일 ${h.name}`).join(", ") : (viewYear === 2026 || viewYear === 2027 ? "공휴일 없음" : "공휴일 정보 없음")}
+                        </span>
+                        <span className="text-xs font-bold" style={{ color: evCount ? ACCENT : "#9CA3AF" }}>내 일정 {evCount}개</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </main>
+
+          {/* 오른쪽 사이드 */}
+          <aside className="flex flex-col gap-4 min-w-0" style={{ flex: "1 1 300px" }}>
+            <section className="rounded-2xl p-[18px]" style={cardStyle}>
+              <h3 className="m-0 mb-3 text-[15px] font-extrabold">오늘 일정</h3>
               {todayEvents.length === 0 ? (
-                <p className="text-xs text-gray-400 py-2">오늘 등록된 일정이 없습니다.</p>
+                <p className="text-xs text-gray-400 py-1">오늘 등록된 일정이 없습니다.</p>
               ) : (
-                <div className="flex flex-col gap-2">
-                  {todayEvents.map(ev => (
-                    <div key={`${ev.ownerUid}_${ev.id}`} className="flex items-center justify-between gap-2 group rounded-lg p-2" style={{ border: "1px solid #EEF0F4" }}>
-                      <div className="flex items-center gap-2 min-w-0">
-                        {renderBadge(ev, 14)}
-                        {React.createElement(styleFor(ev.type).icon, { size: 14, style: { color: styleFor(ev.type).dot, flexShrink: 0 } })}
-                        <div className="min-w-0">
-                          <p className="text-xs font-medium truncate" style={{ color: "#111827" }}>{ev.title}</p>
-                          <p className="text-xs text-gray-400">
-                            {ev.endDate && ev.endDate !== ev.date ? `${ev.date} ~ ${ev.endDate} · ${ev.time}` : ev.time}
-                          </p>
-                        </div>
-                      </div>
-                      {(!ev.ownerUid || ev.ownerUid === currentUser.uid) && (
+                todayEvents.map(ev => {
+                  const s = styleFor(ev.type);
+                  const mine = !ev.ownerUid || ev.ownerUid === currentUser.uid;
+                  return (
+                    <div key={`${ev.ownerUid}_${ev.id}`} className="flex gap-2.5 items-start py-2 group" style={{ borderBottom: "1px solid #F1F2F6" }}>
+                      <span className="self-stretch rounded-sm flex-shrink-0" style={{ width: "4px", backgroundColor: s.dot }} />
+                      <span className="flex flex-col gap-0.5 flex-1 min-w-0">
+                        <span className="text-[13px] font-bold truncate">{ev.title}</span>
+                        <span className="text-xs" style={{ color: "#6B7280" }}>
+                          {ev.endDate && ev.endDate !== ev.date ? `${shortDateLabel(ev.date)} ~ ${shortDateLabel(ev.endDate)} · ` : ""}{ev.time} · {ev.ownerName || "나"} · {s.label}
+                        </span>
+                      </span>
+                      {mine && (
                         <>
                           <button onClick={() => openEventForEdit(ev)} className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 text-gray-300 hover:text-gray-600 transition-opacity flex-shrink-0">
                             <Pencil size={13} />
@@ -1347,199 +1551,76 @@ export default function CalendarTodoApp() {
                         </>
                       )}
                     </div>
-                  ))}
-                </div>
+                  );
+                })
               )}
-            </div>
+            </section>
 
-            <div ref={todoSectionRef} className="rounded-xl p-4 sm:p-5" style={{ backgroundColor: SURFACE, border: "1px solid #D6DAE3" }}>
-              <div className="flex items-center justify-between mb-3">
-                <div className="flex items-center gap-2">
-                  <ListTodo size={16} style={{ color: ACCENT }} />
-                  <span className="text-sm font-semibold" style={{ color: "#111827" }}>오늘 할 일</span>
-                </div>
-                {todayTodos.length > 0 && (
-                  <span className="text-xs text-gray-400">{doneCount}/{todayTodos.length} 완료</span>
-                )}
-              </div>
-              <div className="flex gap-2 mb-2">
-                <input
-                  value={newTodo}
-                  onChange={(e) => setNewTodo(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === "Enter") addTodo(); }}
-                  placeholder="할 일 입력 후 Enter"
-                  className="flex-1 text-xs px-3 py-2 rounded-lg outline-none border border-gray-200 focus:border-gray-300"
-                  style={{ backgroundColor: SIDEBAR_BG }}
-                />
-                <button onClick={addTodo} className="px-2.5 rounded-lg text-white flex items-center justify-center" style={{ backgroundColor: ACCENT }}>
-                  <Plus size={14} />
-                </button>
-              </div>
-              <div className="flex items-center gap-1.5 mb-3">
-                <button
-                  onClick={() => setNewTodoDate(todayStr())}
-                  className="text-xs font-medium px-2 py-1 rounded-lg border flex-shrink-0"
-                  style={{
-                    borderColor: newTodoDate === todayStr() ? ACCENT : "#E5E7EB",
-                    backgroundColor: newTodoDate === todayStr() ? ACCENT_SOFT : "transparent",
-                    color: newTodoDate === todayStr() ? ACCENT : "#6B7280",
-                  }}
-                >
-                  오늘
-                </button>
-                <button
-                  onClick={() => setNewTodoDate(addDays(todayStr(), 1))}
-                  className="text-xs font-medium px-2 py-1 rounded-lg border flex-shrink-0"
-                  style={{
-                    borderColor: newTodoDate === addDays(todayStr(), 1) ? ACCENT : "#E5E7EB",
-                    backgroundColor: newTodoDate === addDays(todayStr(), 1) ? ACCENT_SOFT : "transparent",
-                    color: newTodoDate === addDays(todayStr(), 1) ? ACCENT : "#6B7280",
-                  }}
-                >
-                  내일
-                </button>
-                <input
-                  type="date"
-                  value={newTodoDate}
-                  onChange={(e) => setNewTodoDate(e.target.value)}
-                  className="text-xs px-1.5 py-1 rounded-lg outline-none border border-gray-200 flex-1 min-w-0"
-                  style={{ backgroundColor: SIDEBAR_BG }}
-                />
-              </div>
-              {newTodoDate !== todayStr() && (
-                <p className="text-xs mb-3" style={{ color: ACCENT }}>
-                  {(() => { const [, m, d] = newTodoDate.split("-"); return `${parseInt(m, 10)}월 ${parseInt(d, 10)}일`; })()} 할 일로 추가돼요 (캘린더에서 확인 가능)
-                </p>
-              )}
+            <section ref={todoSectionRef} className="rounded-2xl p-[18px]" style={cardStyle}>
+              <h3 className="m-0 mb-2 text-[15px] font-extrabold">
+                오늘 할 일 {todayTodos.length > 0 && <span className="text-xs font-medium" style={{ color: "#6B7280" }}>{doneCount}/{todayTodos.length} 완료</span>}
+              </h3>
               {todayTodos.length === 0 ? (
-                <p className="text-xs text-gray-400 py-2">오늘 할 일이 없습니다. 완료하지 못한 할 일은 다음날로 자동 이월됩니다.</p>
+                <p className="text-xs text-gray-400 py-1">오늘 할 일이 없습니다. 완료하지 못한 할 일은 다음날로 자동 이월됩니다.</p>
               ) : (
-                <div className="flex flex-col gap-1.5">
-                  {todayTodos.map(t => (
-                    <div key={t.id} className="flex items-center gap-2 group px-2 py-1.5 rounded-lg hover:bg-gray-50" style={{ border: "1px solid #EEF0F4" }}>
-                      {editingTodoId === t.id ? (
-                        <>
-                          <input
-                            autoFocus
-                            value={editingTodoText}
-                            onChange={(e) => setEditingTodoText(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") saveEditTodo();
-                              if (e.key === "Escape") cancelEditTodo();
-                            }}
-                            className="flex-1 text-xs px-2 py-1 rounded-lg outline-none border"
-                            style={{ backgroundColor: SIDEBAR_BG, borderColor: ACCENT }}
-                          />
-                          <input
-                            type="date"
-                            value={editingTodoDate}
-                            onChange={(e) => setEditingTodoDate(e.target.value)}
-                            className="text-xs px-1.5 py-1 rounded-lg outline-none border border-gray-200 flex-shrink-0"
-                            style={{ backgroundColor: SIDEBAR_BG, width: "8.5rem" }}
-                          />
-                          <button onClick={saveEditTodo} className="flex-shrink-0" style={{ color: ACCENT }}>
-                            <Check size={14} />
-                          </button>
-                          <button onClick={cancelEditTodo} className="text-gray-300 hover:text-gray-500 flex-shrink-0">
-                            <X size={14} />
-                          </button>
-                        </>
-                      ) : (
-                        <>
-                          {!t.done && t.originalDueDate && daysLate(t.originalDueDate) > 0 && (
-                            <span
-                              className="text-xs font-semibold px-1.5 py-0.5 rounded-full flex-shrink-0"
-                              style={{ backgroundColor: "rgba(239,68,68,0.1)", color: "#EF4444" }}
-                            >
-                              {daysLate(t.originalDueDate)}일 지연
-                            </span>
-                          )}
-                          <button
-                            onClick={() => toggleTodo(t.id)}
-                            className="w-4 h-4 rounded flex items-center justify-center flex-shrink-0 border"
-                            style={{ borderColor: t.done ? ACCENT : "#D1D5DB", backgroundColor: t.done ? ACCENT : "transparent" }}
-                          >
-                            {t.done && <span className="text-white text-xs leading-none">✓</span>}
-                          </button>
-                          <span className={`text-xs flex-1 ${t.done ? "line-through text-gray-400" : "text-gray-700"}`}>
-                            {t.text}
-                            {t.createdAt && (
-                              <span className="text-gray-300 ml-1.5">{shortDateLabel(t.createdAt)}</span>
-                            )}
-                          </span>
-                          <button onClick={() => startEditTodo(t)} className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 text-gray-300 hover:text-gray-600 transition-opacity flex-shrink-0">
-                            <Pencil size={12} />
-                          </button>
-                          <button onClick={() => deleteTodo(t.id)} className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 text-gray-300 hover:text-red-500 transition-opacity flex-shrink-0">
+                todayTodos.map(t => renderTodoRow(t))
+              )}
+              {renderTodoInput()}
+            </section>
+
+            <section className="rounded-2xl p-[18px]" style={cardStyle}>
+              <h3 className="m-0 mb-2 text-[15px] font-extrabold">다가오는 일정</h3>
+              {upcomingList.length === 0 ? (
+                <p className="text-xs text-gray-400 py-1">예정된 일정이 없습니다. 캘린더에서 날짜를 눌러 추가하세요.</p>
+              ) : (
+                <>
+                  {upcomingList.slice(0, 8).map(ev => {
+                    const mine = !ev.ownerUid || ev.ownerUid === currentUser.uid;
+                    const { md, wd } = dateWithWeekday(ev.date);
+                    return (
+                      <div key={`${ev.ownerUid}_${ev.id}`} className="flex items-center gap-2.5 py-[7px] group">
+                        <span className="text-[11px] font-extrabold rounded-md px-1.5 py-[3px] text-center flex-shrink-0" style={{ color: ACCENT, backgroundColor: ACCENT_SOFT, minWidth: "40px" }}>
+                          {dDayLabel(ev.date)}
+                        </span>
+                        <span className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ backgroundColor: styleFor(ev.type).dot }} />
+                        <button onClick={() => mine && openEventForEdit(ev)} className="flex-1 min-w-0 text-left text-[13px] truncate" style={{ cursor: mine ? "pointer" : "default" }} title={`${ev.title}${ev.ownerName ? ` · ${ev.ownerName}` : ""}`}>
+                          {ev.title}
+                        </button>
+                        <span className="text-xs flex-shrink-0" style={{ color: "#6B7280" }}>{md}({wd})</span>
+                        {mine && (
+                          <button onClick={() => deleteEvent(ev.id)} className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 text-gray-300 hover:text-red-500 transition-opacity flex-shrink-0">
                             <Trash2 size={12} />
                           </button>
-                        </>
-                      )}
-                    </div>
-                  ))}
-                </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                  {upcomingList.length > 8 && (
+                    <p className="text-xs mt-1" style={{ color: "#6B7280" }}>+{upcomingList.length - 8}개 더</p>
+                  )}
+                </>
               )}
-            </div>
-          </div>
+            </section>
 
-            <div className="rounded-xl p-4 sm:p-5 flex-1" style={{ backgroundColor: SURFACE, border: "1px solid #D6DAE3" }}>
-              <div className="flex items-center gap-2 mb-3">
-                <Clock size={16} style={{ color: ACCENT }} />
-                <span className="text-sm font-semibold" style={{ color: "#111827" }}>다가오는 일정</span>
-              </div>
-              {upcomingGrouped.length === 0 ? (
-                <p className="text-xs text-gray-400 py-2">예정된 일정이 없습니다. 캘린더에서 날짜를 눌러 추가하세요.</p>
-              ) : (
-                <div className="flex flex-col gap-3">
-                  {upcomingGrouped.map((group, gi) => (
-                    <div key={group.key}>
-                      <div
-                        className="inline-block text-xs font-semibold px-2 py-0.5 rounded-full mb-1.5"
-                        style={{ backgroundColor: ACCENT_SOFT, color: ACCENT }}
-                      >
-                        {gi > 0 && group.year !== upcomingGrouped[0].year ? `${group.year}년 ${group.month}월` : `${group.month}월`}
-                      </div>
-                      <div className="flex flex-col gap-2">
-                        {group.events.map(ev => (
-                          <div key={`${ev.ownerUid}_${ev.id}`} className="flex items-center justify-between gap-2 group rounded-lg p-2" style={{ border: "1px solid #EEF0F4" }}>
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <div className="flex flex-col items-center justify-center flex-shrink-0" style={{ width: "2.75rem" }}>
-                                <span className="text-sm font-bold leading-tight" style={{ color: ACCENT }}>
-                                  {dateWithWeekday(ev.date).md}
-                                </span>
-                                <span className="text-xs text-gray-400 leading-tight">
-                                  ({dateWithWeekday(ev.date).wd})
-                                </span>
-                              </div>
-                              {renderBadge(ev, 14)}
-                              {React.createElement(styleFor(ev.type).icon, { size: 14, style: { color: styleFor(ev.type).dot, flexShrink: 0 } })}
-                              <div className="min-w-0">
-                                <p className="text-xs font-medium truncate" style={{ color: "#111827" }}>{ev.title}</p>
-                                <p className="text-xs text-gray-400">
-                                  {ev.endDate && ev.endDate !== ev.date ? `~ ${shortDateLabel(ev.endDate)} · ${ev.time}` : ev.time}
-                                </p>
-                              </div>
-                            </div>
-                            {(!ev.ownerUid || ev.ownerUid === currentUser.uid) && (
-                              <>
-                                <button onClick={() => openEventForEdit(ev)} className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 text-gray-300 hover:text-gray-600 transition-opacity flex-shrink-0">
-                                  <Pencil size={13} />
-                                </button>
-                                <button onClick={() => deleteEvent(ev.id)} className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 text-gray-300 hover:text-red-500 transition-opacity flex-shrink-0">
-                                  <Trash2 size={13} />
-                                </button>
-                              </>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  ))}
+            <section className="rounded-2xl p-[18px]" style={cardStyle}>
+              <h3 className="m-0 mb-2.5 text-[15px] font-extrabold">{viewMonth + 1}월 한눈에</h3>
+              <div className="grid grid-cols-2 gap-2 mb-3">
+                <div className="rounded-xl px-3 py-2.5" style={{ backgroundColor: "#F7F9FD" }}>
+                  <p className="text-xs m-0" style={{ color: "#6B7280" }}>일정</p>
+                  <p className="text-lg font-extrabold m-0" style={{ color: ACCENT }}>{monthEvents.length}개</p>
                 </div>
+                <div className="rounded-xl px-3 py-2.5" style={{ backgroundColor: "#F7F9FD" }}>
+                  <p className="text-xs m-0" style={{ color: "#6B7280" }}>할 일 완료</p>
+                  <p className="text-lg font-extrabold m-0" style={{ color: ACCENT }}>{monthTodos.filter(t => t.done).length}/{monthTodos.length}</p>
+                </div>
+              </div>
+              {monthHolidays.length > 0 && (
+                <p className="text-xs m-0 leading-5" style={{ color: "#DC2626" }}>
+                  {monthHolidays.map(h => `${h.day}일 ${h.name}`).join(" · ")}
+                </p>
               )}
-            </div>
-          </div>
-        </div>
+            </section>
+          </aside>
         </div>
       </div>
 
@@ -1576,6 +1657,13 @@ export default function CalendarTodoApp() {
               </div>
             </div>
 
+            {(holidayOf(previewDate) || observanceOf(previewDate)) && (
+              <p className="text-xs mb-2 -mt-1">
+                {holidayOf(previewDate) && <span className="font-bold" style={{ color: "#DC2626" }}>{holidayOf(previewDate)}</span>}
+                {holidayOf(previewDate) && observanceOf(previewDate) && <span className="text-gray-300"> · </span>}
+                {observanceOf(previewDate) && <span style={{ color: "#6B7280" }}>{observanceOf(previewDate)}</span>}
+              </p>
+            )}
             {previewEvents.length === 0 && previewTodos.length === 0 ? (
               <p className="text-xs text-gray-400">등록된 일정이 없습니다.</p>
             ) : (
@@ -1636,7 +1724,7 @@ export default function CalendarTodoApp() {
       {/* 가져오기 미리보기 모달 */}
       {importPreview && (
         <div className="fixed inset-0 z-50 flex items-center justify-center px-4" style={{ backgroundColor: "rgba(17,24,39,0.35)" }}>
-          <div className="w-full max-w-sm rounded-xl p-5" style={{ backgroundColor: SURFACE }}>
+          <div className="w-full max-w-sm rounded-2xl p-5" style={{ backgroundColor: SURFACE }}>
             <div className="flex items-center justify-between mb-4">
               <span className="text-sm font-semibold" style={{ color: "#111827" }}>가져오기 미리보기</span>
               <button type="button" onClick={cancelImport} className="text-gray-400 hover:text-gray-600">
@@ -1684,7 +1772,7 @@ export default function CalendarTodoApp() {
       {/* Add event modal */}
       {formOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center px-4" style={{ backgroundColor: "rgba(17,24,39,0.35)" }}>
-          <div className="w-full max-w-sm rounded-xl p-5" style={{ backgroundColor: SURFACE }}>
+          <div className="w-full max-w-sm rounded-2xl p-5" style={{ backgroundColor: SURFACE }}>
             <div className="flex items-center justify-between mb-4">
               <span className="text-sm font-semibold" style={{ color: "#111827" }}>{form.id ? "일정 수정" : "일정 추가"}</span>
               <button type="button" onClick={() => setFormOpen(false)} className="text-gray-400 hover:text-gray-600">
