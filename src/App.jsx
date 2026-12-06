@@ -343,7 +343,30 @@ export default function CalendarTodoApp() {
   // 미리보기 카드: 어떤 날짜 위에 마우스가 있는지 + 그 셀의 화면 위치
   const [previewDate, setPreviewDate] = useState(null);
   const [previewRect, setPreviewRect] = useState(null);
+  const [previewPinned, setPreviewPinned] = useState(false);
   const closeTimer = useRef(null);
+  const previewCardRef = useRef(null);
+  // 카드가 닫히면 고정도 풀고, 고정된 카드는 바깥 클릭·Esc로 닫습니다.
+  useEffect(() => {
+    if (!previewDate) setPreviewPinned(false);
+  }, [previewDate]);
+  useEffect(() => {
+    if (!previewPinned) return;
+    function onDown(e) {
+      if (previewCardRef.current && previewCardRef.current.contains(e.target)) return;
+      setPreviewDate(null);
+      setPreviewRect(null);
+    }
+    function onKey(e) {
+      if (e.key === "Escape") { setPreviewDate(null); setPreviewRect(null); }
+    }
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [previewPinned]);
 
   // 모바일 폭 감지 (주말 칸 너비 조정, 칸 안에 보이는 항목 수 조정용)
   const [isMobile, setIsMobile] = useState(() => typeof window !== "undefined" && window.innerWidth < 640);
@@ -626,33 +649,43 @@ export default function CalendarTodoApp() {
     setEditingTodoId(null);
   }
 
-  // 셀에 마우스를 올리면 살짝 지연 후 미리보기를 열고, 벗어나면 닫습니다.
+  // 셀에 마우스를 올리면 미리보기를 열고, 벗어나면 잠시 뒤 닫습니다.
+  // 단, 날짜를 '클릭'해서 연 카드는 고정(pinned)되어 바깥을 클릭하거나 Esc를 누를 때까지 유지됩니다.
+  function closePreview() {
+    if (closeTimer.current) { clearTimeout(closeTimer.current); closeTimer.current = null; }
+    setPreviewDate(null);
+    setPreviewRect(null);
+    setPreviewPinned(false);
+  }
   function handleCellEnter(e, dateStr, hasContent) {
-    if (!hasContent) return;
+    if (previewPinned || !hasContent) return;
     if (closeTimer.current) { clearTimeout(closeTimer.current); closeTimer.current = null; }
     const rect = e.currentTarget.getBoundingClientRect();
     setPreviewRect(rect);
     setPreviewDate(dateStr);
   }
   function handleCellLeave() {
+    if (previewPinned) return;
+    if (closeTimer.current) clearTimeout(closeTimer.current);
     closeTimer.current = setTimeout(() => {
       setPreviewDate(null);
       setPreviewRect(null);
-    }, 120);
+    }, 300);
   }
-  // 날짜를 클릭하면 미리보기를 엽니다 (내용이 없어도 "일정 추가" 버튼을 쓸 수 있게 항상 엽니다).
+  // 날짜를 클릭하면 미리보기를 고정해서 엽니다 (내용이 없어도 "일정 추가" 버튼을 쓸 수 있게 항상 엽니다).
   function handleCellClick(e, dateStr) {
     if (closeTimer.current) { clearTimeout(closeTimer.current); closeTimer.current = null; }
     const rect = e.currentTarget.getBoundingClientRect();
     setPreviewRect(rect);
     setPreviewDate(dateStr);
+    setPreviewPinned(true);
   }
   function handlePreviewEnter() {
     if (closeTimer.current) { clearTimeout(closeTimer.current); closeTimer.current = null; }
   }
   function handlePreviewLeave() {
-    setPreviewDate(null);
-    setPreviewRect(null);
+    if (previewPinned) return;
+    closePreview();
   }
 
   // --- 팀 공유 일정 ---
@@ -1627,6 +1660,7 @@ export default function CalendarTodoApp() {
       {/* Hover preview card: 날짜 셀에 마우스를 올리면 해당 날짜의 전체 일정/할 일 목록 */}
       {previewDate && previewStyle && !formOpen && (
         <div
+          ref={previewCardRef}
           style={previewStyle}
           onMouseEnter={handlePreviewEnter}
           onMouseLeave={handlePreviewLeave}
