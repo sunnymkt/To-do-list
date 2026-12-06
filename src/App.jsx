@@ -476,6 +476,13 @@ export default function CalendarTodoApp() {
 
   // --- 삭제 되돌리기(Undo) ---
   const [undoInfo, setUndoInfo] = useState(null); // { type: 'event'|'todo', item }
+  const [notice, setNotice] = useState(null); // 짧은 안내 토스트
+  const noticeTimer = useRef(null);
+  function showNotice(text) {
+    setNotice(text);
+    if (noticeTimer.current) clearTimeout(noticeTimer.current);
+    noticeTimer.current = setTimeout(() => setNotice(null), 2800);
+  }
   const undoTimerRef = useRef(null);
   function showUndo(type, item) {
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
@@ -592,7 +599,10 @@ export default function CalendarTodoApp() {
     setFormOpen(true);
   }
   function openEventForEdit(ev) {
-    if (ev.ownerUid && currentUser && ev.ownerUid !== currentUser.uid) return; // 다른 팀원의 일정은 수정 불가
+    if (ev.ownerUid && currentUser && ev.ownerUid !== currentUser.uid) { // 다른 팀원의 일정은 수정 불가
+      showNotice(`${ev.ownerName || "다른 팀원"}님이 등록한 일정이라 수정할 수 없어요. 등록한 계정에서 수정해 주세요.`);
+      return;
+    }
     if (closeTimer.current) { clearTimeout(closeTimer.current); closeTimer.current = null; }
     setPreviewDate(null);
     setPreviewRect(null);
@@ -606,7 +616,8 @@ export default function CalendarTodoApp() {
     const finalEndDate = form.continuous && form.endDate && form.endDate >= form.date ? form.endDate : form.date;
     const payload = { id: form.id, date: form.date, endDate: finalEndDate, time: form.time, title: form.title, type: form.type, shared: form.shared };
     if (form.id) {
-      setEvents(prev => prev.map(ev => ev.id === form.id ? payload : ev).sort((a, b) =>
+      // 다른 곳(냥비서 등)에서 추가돼 목록에 아직 없으면 새로 넣습니다.
+      setEvents(prev => (prev.some(ev => ev.id === form.id) ? prev.map(ev => ev.id === form.id ? payload : ev) : [...prev, payload]).sort((a, b) =>
         a.date === b.date ? a.time.localeCompare(b.time) : a.date.localeCompare(b.date)
       ));
     } else {
@@ -1616,14 +1627,19 @@ export default function CalendarTodoApp() {
                           {dDayLabel(ev.date)}
                         </span>
                         <span className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ backgroundColor: styleFor(ev.type).dot }} />
-                        <button onClick={() => mine && openEventForEdit(ev)} className="flex-1 min-w-0 text-left text-[13px] truncate" style={{ cursor: mine ? "pointer" : "default" }} title={`${ev.title}${ev.ownerName ? ` · ${ev.ownerName}` : ""}`}>
+                        <button onClick={() => openEventForEdit(ev)} className="flex-1 min-w-0 text-left text-[13px] truncate" title={`${ev.title}${ev.ownerName ? ` · ${ev.ownerName}` : ""}`}>
                           {ev.title}
                         </button>
                         <span className="text-xs flex-shrink-0" style={{ color: "#6B7280" }}>{md}({wd})</span>
                         {mine && (
-                          <button onClick={() => deleteEvent(ev.id)} className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 text-gray-300 hover:text-red-500 transition-opacity flex-shrink-0">
-                            <Trash2 size={12} />
-                          </button>
+                          <>
+                            <button onClick={() => openEventForEdit(ev)} title="수정" className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 text-gray-300 hover:text-gray-600 transition-opacity flex-shrink-0">
+                              <Pencil size={12} />
+                            </button>
+                            <button onClick={() => deleteEvent(ev.id)} title="삭제" className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 text-gray-300 hover:text-red-500 transition-opacity flex-shrink-0">
+                              <Trash2 size={12} />
+                            </button>
+                          </>
                         )}
                       </div>
                     );
@@ -1702,22 +1718,38 @@ export default function CalendarTodoApp() {
               <p className="text-xs text-gray-400">등록된 일정이 없습니다.</p>
             ) : (
               <div className="flex flex-col gap-1.5">
-                {previewEvents.map(ev => (
-                  <button
-                    key={`${ev.ownerUid}_${ev.id}`}
-                    onClick={() => openEventForEdit(ev)}
-                    className="flex items-start gap-2 w-full text-left hover:bg-gray-50 rounded-md p-0.5 -m-0.5"
-                  >
-                    {renderBadge(ev, 14)}
-                    {React.createElement(styleFor(ev.type).icon, { size: 12, style: { color: styleFor(ev.type).dot, marginTop: 2, flexShrink: 0 } })}
-                    <div className="min-w-0">
-                      <p className="text-xs font-medium" style={{ color: "#111827" }}>{ev.title}</p>
-                      <p className="text-xs text-gray-400">
-                        {ev.endDate && ev.endDate !== ev.date ? `${ev.date} ~ ${ev.endDate} · ${ev.time}` : ev.time}
-                      </p>
+                {previewEvents.map(ev => {
+                  const mine = !ev.ownerUid || !currentUser || ev.ownerUid === currentUser.uid;
+                  return (
+                    <div key={`${ev.ownerUid}_${ev.id}`} className="flex items-start gap-1">
+                      <button
+                        onClick={() => openEventForEdit(ev)}
+                        title={mine ? "눌러서 수정" : `${ev.ownerName || "다른 팀원"}님의 일정`}
+                        className="flex items-start gap-2 flex-1 min-w-0 text-left hover:bg-gray-50 rounded-md p-0.5 -m-0.5"
+                      >
+                        {renderBadge(ev, 14)}
+                        {React.createElement(styleFor(ev.type).icon, { size: 12, style: { color: styleFor(ev.type).dot, marginTop: 2, flexShrink: 0 } })}
+                        <div className="min-w-0">
+                          <p className="text-xs font-medium" style={{ color: "#111827" }}>{ev.title}</p>
+                          <p className="text-xs text-gray-400">
+                            {ev.endDate && ev.endDate !== ev.date ? `${ev.date} ~ ${ev.endDate} · ${ev.time}` : ev.time}
+                            {!mine && ` · ${ev.ownerName || "다른 팀원"}`}
+                          </p>
+                        </div>
+                      </button>
+                      {mine && (
+                        <>
+                          <button onClick={() => openEventForEdit(ev)} title="수정" className="p-1 rounded-md text-gray-400 hover:text-gray-700 hover:bg-gray-100 flex-shrink-0">
+                            <Pencil size={13} />
+                          </button>
+                          <button onClick={() => { setPreviewDate(null); setPreviewRect(null); deleteEvent(ev.id); }} title="삭제" className="p-1 rounded-md text-gray-400 hover:text-red-500 hover:bg-gray-100 flex-shrink-0">
+                            <Trash2 size={13} />
+                          </button>
+                        </>
+                      )}
                     </div>
-                  </button>
-                ))}
+                  );
+                })}
                 {previewTodos.length > 0 && previewEvents.length > 0 && (
                   <div style={{ borderTop: "1px solid #F1F2F6", margin: "2px 0" }} />
                 )}
@@ -1739,6 +1771,16 @@ export default function CalendarTodoApp() {
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {/* 안내 토스트 */}
+      {notice && !undoInfo && (
+        <div
+          className="fixed left-1/2 px-4 py-2.5 rounded-xl text-sm"
+          style={{ bottom: "24px", transform: "translateX(-50%)", backgroundColor: "#111827", color: "#fff", zIndex: 100, boxShadow: "0 8px 24px rgba(0,0,0,0.25)", maxWidth: "90vw" }}
+        >
+          {notice}
         </div>
       )}
 
