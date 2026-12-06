@@ -198,10 +198,10 @@ function holidaysInMonth(year, month) {
   return Object.keys(HOLIDAYS).filter(k => k.startsWith(prefix)).sort()
     .map(k => ({ date: k, day: parseInt(k.slice(8), 10), name: HOLIDAYS[k] }));
 }
-// 월요일 시작 그리드 (2027 Project Diary 구성)
+// 일요일 시작 그리드
 function buildGrid(year, month) {
   const first = new Date(year, month, 1);
-  const startWeekday = (first.getDay() + 6) % 7;
+  const startWeekday = first.getDay();
   const daysInMonth = new Date(year, month + 1, 0).getDate();
   const cells = [];
   for (let i = 0; i < startWeekday; i++) cells.push(null);
@@ -837,7 +837,7 @@ export default function CalendarTodoApp() {
   const [mainTab, setMainTab] = useState("calendar"); // "calendar" | "todo" | "yearly"
   const [weekStart, setWeekStart] = useState(() => {
     const t = new Date();
-    t.setDate(t.getDate() - ((t.getDay() + 6) % 7));
+    t.setDate(t.getDate() - t.getDay());
     return fmtDate(t.getFullYear(), t.getMonth(), t.getDate());
   });
   const weekDates = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(weekStart, i)), [weekStart]);
@@ -846,7 +846,7 @@ export default function CalendarTodoApp() {
   }
   function goTodayWeek() {
     const t = new Date();
-    t.setDate(t.getDate() - ((t.getDay() + 6) % 7));
+    t.setDate(t.getDate() - t.getDay());
     setWeekStart(fmtDate(t.getFullYear(), t.getMonth(), t.getDate()));
   }
 
@@ -1027,7 +1027,7 @@ export default function CalendarTodoApp() {
   // --- 목업 스타일 화면용 파생 값 (데이터는 그대로, 보여주는 방식만) ---
   const LINE = "#E5E7EB";
   const cardStyle = { backgroundColor: SURFACE, border: `1px solid ${LINE}` };
-  const DOW_HEADERS = ["월", "화", "수", "목", "금", "토", "일"];
+  const DOW_HEADERS = ["일", "월", "화", "수", "목", "금", "토"];
   const issueInfo = monthIssueFor(viewYear, viewMonth);
   const monthPrefix = `${viewYear}-${pad(viewMonth + 1)}`;
   const monthEvents = visibleEvents.filter(ev => ev.date <= `${monthPrefix}-31` && (ev.endDate || ev.date) >= `${monthPrefix}-01`);
@@ -1355,7 +1355,7 @@ export default function CalendarTodoApp() {
                   <>
                     <div className="grid grid-cols-7" style={{ borderBottom: `1px solid ${LINE}`, gridTemplateColumns: "repeat(7, minmax(0, 1fr))" }}>
                       {DOW_HEADERS.map((w, i) => (
-                        <div key={w} className="text-xs font-bold px-1.5 sm:px-2.5 py-2 min-w-0" style={{ color: i === 6 ? "#DC2626" : i === 5 ? "#2563EB" : "#6B7280" }}>
+                        <div key={w} className="text-xs font-bold px-1.5 sm:px-2.5 py-2 min-w-0" style={{ color: i === 0 ? "#DC2626" : i === 6 ? "#2563EB" : "#6B7280" }}>
                           {w}
                         </div>
                       ))}
@@ -1380,8 +1380,8 @@ export default function CalendarTodoApp() {
                         const todoSlots = Math.max(0, maxShown - shownEvents.length);
                         const shownTodos = dayTodos.slice(0, todoSlots);
                         const extra = (dayEvents.length - shownEvents.length) + (dayTodos.length - shownTodos.length);
-                        const isSat = col === 5;
-                        const isRed = col === 6 || !!holiday;
+                        const isSat = col === 6;
+                        const isRed = col === 0 || !!holiday;
                         return (
                           <div
                             key={idx}
