@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect, useRef } from "react";
 import { ChevronLeft, ChevronRight, Plus, Clock, Trash2, X, CalendarDays, ListTodo, Users, Star, Check, Pencil, Download, Upload, Plane, Palmtree, LogOut, Search, MoreHorizontal } from "lucide-react";
 import { auth, db } from "./firebase";
+import { PROMO_2027, PROMO_2027_GAPS } from "./promo2027";
 import {
   onAuthStateChanged,
   signInWithEmailAndPassword,
@@ -1256,7 +1257,7 @@ export default function CalendarTodoApp() {
 
         {/* 탭 + 담당자 필터 */}
         <nav className="flex flex-wrap items-center gap-2">
-          {[["calendar", "캘린더"], ["todo", "할 일"], ["yearly", "연간 이슈"]].map(([key, label]) => (
+          {[["calendar", "캘린더"], ["todo", "할 일"], ["yearly", "연간 이슈"], ["promo", "통합할인행사"]].map(([key, label]) => (
             <button
               key={key}
               onClick={() => setMainTab(key)}
@@ -1616,6 +1617,50 @@ export default function CalendarTodoApp() {
                         </span>
                         <span className="text-xs font-bold" style={{ color: evCount ? ACCENT : "#9CA3AF" }}>내 일정 {evCount}개</span>
                       </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+
+            {mainTab === "promo" && (
+              <>
+                <h2 className="m-0 mb-1 text-xl font-extrabold">2027 계통 통합할인행사 일정</h2>
+                <p className="m-0 mb-4 text-[13px]" style={{ color: "#6B7280" }}>
+                  참고용 · 2026년 11월 공람 기준(총 25회). 기간·주제는 바뀔 수 있어요.
+                </p>
+                <div className="flex flex-col gap-2">
+                  {PROMO_2027.map(p => {
+                    const s = dateWithWeekday(p.start), e = dateWithWeekday(p.end);
+                    const today = todayStr();
+                    const isNow = today >= p.start && today <= p.end;
+                    const isPast = today > p.end;
+                    const gap = PROMO_2027_GAPS.find(g => g.start > p.end && g.start <= addDays(p.end, 1));
+                    const g1 = gap && dateWithWeekday(gap.start), g2 = gap && dateWithWeekday(gap.end);
+                    return (
+                      <React.Fragment key={p.start}>
+                        <div className="rounded-xl p-3 flex flex-wrap items-start gap-x-4 gap-y-1.5" style={{ border: `1px solid ${isNow ? ACCENT : LINE}`, backgroundColor: isNow ? "#F5F8FF" : "#FFFFFF", opacity: isPast ? 0.55 : 1 }}>
+                          <div className="shrink-0" style={{ width: "120px" }}>
+                            <div className="text-sm font-extrabold" style={{ color: ACCENT }}>{p.month}월 {p.round}{isNow && <span className="ml-1.5 text-[11px] rounded-full px-1.5 py-0.5 text-white" style={{ backgroundColor: ACCENT }}>진행 중</span>}</div>
+                            <div className="text-xs font-bold mt-0.5" style={{ color: "#374151" }}>{s.md}({s.wd}) ~ {e.md}({e.wd})</div>
+                            <div className="text-[11px]" style={{ color: "#9CA3AF" }}>{p.days}일간</div>
+                          </div>
+                          <div className="flex-1 min-w-[200px] flex flex-col gap-1">
+                            <div className="text-sm font-bold" style={{ color: "#111827" }}>{p.title}</div>
+                            {p.theme && <div className="text-xs" style={{ color: "#6B7280" }}>주제: {p.theme}</div>}
+                            <div className="flex flex-wrap gap-1">
+                              {p.keywords.map(k => (
+                                <span key={k} className="text-[11px] rounded-full px-2 py-0.5" style={{ color: "#3B5BDB", backgroundColor: "#EEF2FF" }}>#{k}</span>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                        {gap && (
+                          <div className="text-xs text-center py-1" style={{ color: "#9CA3AF" }}>
+                            {g1.md}({g1.wd}) ~ {g2.md}({g2.wd}) {gap.days}일간 행사 없음
+                          </div>
+                        )}
+                      </React.Fragment>
                     );
                   })}
                 </div>
