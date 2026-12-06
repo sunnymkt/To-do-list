@@ -752,39 +752,49 @@ export default function CalendarTodoApp() {
   // shared !== false 인 일정만 sharedEvents 컬렉션에 미러링해서 다른 팀원이 볼 수 있게 합니다.
   const [teamSharedEvents, setTeamSharedEvents] = useState([]);
 
+  const teamSharedRef = useRef([]);
+  const [sharedReady, setSharedReady] = useState(false);
+
   useEffect(() => {
     if (!currentUser) return;
+    setSharedReady(false);
     const unsub = onSnapshot(collection(db, "sharedEvents"), (snap) => {
-      setTeamSharedEvents(snap.docs.map(d => d.data()));
+      const list = snap.docs.map(d => d.data());
+      teamSharedRef.current = list;
+      setTeamSharedEvents(list);
+      setSharedReady(true);
     });
     return unsub;
   }, [currentUser]);
 
+  // 내 공유 일정을 sharedEvents에 맞춥니다.
+  // - 내 일정(events)이 바뀔 때와 처음 접속했을 때만 실행합니다. 다른 사람(또는 다른 탭)의 변경에는 반응하지 않습니다.
+  //   (예전에는 공유 일정이 바뀔 때마다 모든 탭이 내 공유 일정을 전부 다시 저장해, 오래된 탭과 새 탭이 서로
+  //    지우고 되살리며 무한히 저장하다 Firestore 무료 쓰기 한도를 다 써 버렸습니다.)
+  // - 원격 내용과 실제로 다른 문서만 저장/삭제합니다.
   useEffect(() => {
-    if (!loaded || !currentUser) return;
+    if (!loaded || !currentUser || !sharedReady) return;
     const myName = currentUser.displayName || currentUser.email;
-    const currentSharedIds = new Set(events.filter(ev => ev.shared !== false).map(ev => ev.id));
-    // 실제 원격(Firestore)에 이미 올라가 있는 내 공유 일정 id들과 비교합니다.
-    // (세션마다 새로 시작하는 로컬 변수 대신 실시간 구독 데이터를 기준으로 삼아 '유령 데이터'를 방지합니다.)
-    const remoteMirroredIds = new Set(
-      teamSharedEvents.filter(ev => ev.ownerUid === currentUser.uid).map(ev => ev.id)
+    const remote = new Map(
+      teamSharedRef.current.filter(ev => ev.ownerUid === currentUser.uid).map(ev => [ev.id, ev])
     );
-
-    for (const id of remoteMirroredIds) {
-      if (!currentSharedIds.has(id)) {
-        deleteDoc(doc(db, "sharedEvents", `${currentUser.uid}_${id}`)).catch(() => {});
+    const mine = events.filter(ev => ev.shared !== false);
+    const mineIds = new Set(mine.map(ev => ev.id));
+    const same = (a, b) => {
+      const ka = Object.keys(a), kb = Object.keys(b);
+      return ka.length === kb.length && ka.every(k => JSON.stringify(a[k]) === JSON.stringify(b[k]));
+    };
+    for (const [id] of remote) {
+      if (!mineIds.has(id)) deleteDoc(doc(db, "sharedEvents", `${currentUser.uid}_${id}`)).catch(() => {});
+    }
+    for (const ev of mine) {
+      const want = { ...ev, ownerUid: currentUser.uid, ownerName: myName };
+      const have = remote.get(ev.id);
+      if (!have || !same(have, want)) {
+        setDoc(doc(db, "sharedEvents", `${currentUser.uid}_${ev.id}`), want).catch(() => {});
       }
     }
-    for (const ev of events) {
-      if (currentSharedIds.has(ev.id)) {
-        setDoc(doc(db, "sharedEvents", `${currentUser.uid}_${ev.id}`), {
-          ...ev,
-          ownerUid: currentUser.uid,
-          ownerName: myName,
-        }).catch(() => {});
-      }
-    }
-  }, [events, loaded, currentUser, teamSharedEvents]);
+  }, [events, loaded, currentUser, sharedReady]);
 
   // 캘린더 표시용: 내 일정 전부 + 다른 팀원이 공유한 일정 (내 것 중복 제외)
   const combinedEvents = useMemo(() => {
