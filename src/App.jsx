@@ -351,6 +351,7 @@ export default function CalendarTodoApp() {
   const [previewPinned, setPreviewPinned] = useState(false);
   const closeTimer = useRef(null);
   const previewCardRef = useRef(null);
+  const previewAnchorRef = useRef(null); // 미리보기를 연 날짜 셀 (스크롤 시 위치 재계산용)
   // 카드가 닫히면 고정도 풀고, 고정된 카드는 바깥 클릭·Esc로 닫습니다.
   useEffect(() => {
     if (!previewDate) setPreviewPinned(false);
@@ -716,10 +717,12 @@ export default function CalendarTodoApp() {
     setPreviewDate(null);
     setPreviewRect(null);
     setPreviewPinned(false);
+    previewAnchorRef.current = null;
   }
   function handleCellEnter(e, dateStr, hasContent) {
     if (previewPinned || !hasContent) return;
     if (closeTimer.current) { clearTimeout(closeTimer.current); closeTimer.current = null; }
+    previewAnchorRef.current = e.currentTarget;
     const rect = e.currentTarget.getBoundingClientRect();
     setPreviewRect(rect);
     setPreviewDate(dateStr);
@@ -735,11 +738,33 @@ export default function CalendarTodoApp() {
   // 날짜를 클릭하면 미리보기를 고정해서 엽니다 (내용이 없어도 "일정 추가" 버튼을 쓸 수 있게 항상 엽니다).
   function handleCellClick(e, dateStr) {
     if (closeTimer.current) { clearTimeout(closeTimer.current); closeTimer.current = null; }
+    previewAnchorRef.current = e.currentTarget;
     const rect = e.currentTarget.getBoundingClientRect();
     setPreviewRect(rect);
     setPreviewDate(dateStr);
     setPreviewPinned(true);
   }
+  // 스크롤·창 크기 변경 시 카드가 화면에 고정되지 않고 해당 날짜 셀을 따라가도록 위치를 다시 잡습니다.
+  useEffect(() => {
+    if (!previewDate) return;
+    let raf = null;
+    const update = () => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = null;
+        const el = previewAnchorRef.current;
+        if (el && el.isConnected) setPreviewRect(el.getBoundingClientRect());
+      });
+    };
+    window.addEventListener("scroll", update, true);
+    window.addEventListener("resize", update);
+    return () => {
+      window.removeEventListener("scroll", update, true);
+      window.removeEventListener("resize", update);
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, [previewDate]);
+
   function handlePreviewEnter() {
     if (closeTimer.current) { clearTimeout(closeTimer.current); closeTimer.current = null; }
   }
