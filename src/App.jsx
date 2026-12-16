@@ -1627,7 +1627,7 @@ export default function CalendarTodoApp() {
               <>
                 <h2 className="m-0 mb-1 text-xl font-extrabold">2027 계통 통합할인행사 일정</h2>
                 <p className="m-0 mb-4 text-[13px]" style={{ color: "#6B7280" }}>
-                  참고용 · 2026년 11월 공람 기준(총 25회). 기간·주제는 바뀔 수 있어요.
+                  참고용 · 2026년 12월 기준 확정본(총 25회). 기간·프로모션은 대내외 사정으로 일부 조정될 수 있어요.
                 </p>
                 <div className="flex flex-col gap-2">
                   {PROMO_2027.map(p => {
@@ -1647,13 +1647,40 @@ export default function CalendarTodoApp() {
                           </div>
                           <div className="flex-1 min-w-[200px] flex flex-col gap-1">
                             <div className="text-sm font-bold" style={{ color: "#111827" }}>{p.title}</div>
+                            {(p.flyerEval || p.joinEval) && (
+                              <div className="flex flex-wrap gap-1">
+                                {p.flyerEval && <span className="text-[11px] font-bold rounded-full px-2 py-0.5" style={{ color: "#B45309", backgroundColor: "#FEF3C7" }}>전단평가</span>}
+                                {p.joinEval && <span className="text-[11px] font-bold rounded-full px-2 py-0.5" style={{ color: "#047857", backgroundColor: "#D1FAE5" }}>참여도평가</span>}
+                              </div>
+                            )}
                             {p.theme && <div className="text-xs" style={{ color: "#6B7280" }}>주제: {p.theme}</div>}
                             <div className="flex flex-wrap gap-1">
                               {p.keywords.map(k => (
                                 <span key={k} className="text-[11px] rounded-full px-2 py-0.5" style={{ color: "#3B5BDB", backgroundColor: "#EEF2FF" }}>#{k}</span>
                               ))}
                             </div>
+                            {(p.solarTerm || p.memo) && (
+                              <div className="text-[11px]" style={{ color: "#6B7280" }}>
+                                {p.solarTerm && <>절기 {p.solarTerm}</>}{p.solarTerm && p.memo && " · "}{p.memo}
+                              </div>
+                            )}
                           </div>
+                          {p.deadlines && (
+                            <div className="shrink-0 grid gap-x-2 text-[11px] leading-[17px]" style={{ gridTemplateColumns: "auto auto", color: "#374151" }}>
+                              {[["request", "상품제출 요청", "D-42"], ["second", "2차상품 제출", "D-21"], ["plan", "상품본부 기획완료", "D-14"], ["confirm", "상품본부 확정", "D-10"], ["publish", "문서시행·전단등재", "D-7"]].map(([k, label, dd]) => {
+                                const v = p.deadlines[k];
+                                if (!v) return null;
+                                const w = dateWithWeekday(v);
+                                const passed = todayStr() > v;
+                                return (
+                                  <React.Fragment key={k}>
+                                    <span style={{ color: "#9CA3AF" }}>{label}<span className="ml-1">{dd}</span></span>
+                                    <span className="font-bold" style={{ color: passed ? "#9CA3AF" : "#111827", textDecoration: passed ? "line-through" : "none" }}>{w.md}({w.wd})</span>
+                                  </React.Fragment>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
                         {gap && (
                           <div className="text-xs text-center py-1" style={{ color: "#9CA3AF" }}>
